@@ -1,0 +1,54 @@
+services:
+  - type: web
+    name: kronos-api
+    runtime: node
+    plan: free
+    repo: https://github.com/biafranco/kronos_back
+    branch: master
+    autoDeployTrigger: 'off'
+    buildCommand: >-
+      pnpm install --frozen-lockfile --prod=false &&
+      DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build pnpm build
+    startCommand: pnpm start:prod
+    healthCheckPath: /api
+    envVars:
+      - key: NODE_VERSION
+        value: 22.23.5
+      - key: DATABASE_URL
+        sync: false
+      - key: KEYCLOAK_ISSUER
+        sync: false
+      - key: KEYCLOAK_CLIENT_ID
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: AI_ENABLED
+        sync: false
+      - key: AI_BASE_URL
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        sync: false
+      - key: WHATSAPP_ENABLED
+        sync: false
+      - key: WHATSAPP_GRAPH_API_VERSION
+        sync: false
+      - key: WHATSAPP_BUSINESS_ACCOUNT_ID
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_TEST_NUMBER
+        sync: false
+      - key: WHATSAPP_TEST_RECIPIENTS
+        sync: false
+      - key: WHATSAPP_TEST_RECIPIENT_ALIASES
+        sync: false
+      - key: WHATSAPP_BILLING_TIMEZONE
+        sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false

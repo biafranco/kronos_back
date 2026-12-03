@@ -1,3 +1,49 @@
+# Kronos — Backend
+
+[![CI](https://github.com/biafranco/kronos_back/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/biafranco/kronos_back/actions/workflows/ci.yml)
+[![Coverage](https://codecov.io/gh/biafranco/kronos_back/branch/main/graph/badge.svg)](https://codecov.io/gh/biafranco/kronos_back)
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=biafranco_kronos_back&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=biafranco_kronos_back)
+
+API do Kronos, construída com NestJS, Fastify, TypeScript, Prisma e PostgreSQL. Módulos de tarefas, agenda, hábitos, metas, IA (Free-LLM Router), Keycloak e WhatsApp Cloud API oficial em modo de teste.
+
+## Arquitetura e execução local
+
+O NestJS expõe a API sob `/api`; serviços de domínio usam Prisma e PostgreSQL. O Keycloak autentica por OIDC. A IA encaminha chamadas ao Router configurado; o WhatsApp usa a Cloud API de teste e permanece desativado quando `WHATSAPP_ENABLED=false`.
+
+Requisitos: Node `22.23.5`, pnpm `12.23.0` e PostgreSQL para executar a aplicação. Copie `.env.example` para `.env`, configure somente valores locais e instale:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm exec prisma validate
+pnpm exec prisma generate
+pnpm start:dev
+```
+
+O build também executa `prisma generate` antes do NestJS. O `prisma.config.ts` aponta para o diretório versionado `prisma/schema`; não versione `node_modules/.prisma` nem dependa do postinstall para gerar o client.
+
+## Testes e qualidade
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm test:e2e
+pnpm test:cov
+pnpm build
+```
+
+Os testes HTTP substituem PostgreSQL, Keycloak, provedores de IA e Meta por doubles locais; não precisam de credenciais externas. Para validar Prisma, use um `DATABASE_URL` local/de teste. O relatório LCOV está em `coverage/lcov.info`; a cobertura inicial é registrada na primeira execução do CI/Codecov, sem thresholds artificiais.
+
+## CI/CD e release
+
+GitHub Actions executa instalação congelada, validação/geração Prisma, lint, typecheck, testes unitários e HTTP, cobertura LCOV, Codecov, SonarCloud e build. O Render está configurado com `autoDeployTrigger: off`; o deploy hook é chamado somente pelo job de produção após CI na branch `main`, usando o SHA aprovado e ambiente GitHub protegido. Configure reviewers no ambiente `production`.
+
+Migrations de produção não rodam junto ao deploy. O workflow manual **Apply reviewed production migrations** exige execução em `main`, a confirmação `APPLY` e aprovação do ambiente `production-migrations`; revise SQL e backup conforme o procedimento operacional antes de acioná-lo. Nenhuma migration foi executada por estes workflows durante a preparação.
+
+O serviço `/api` é o health check Render. Configure `CORS_ORIGIN` como lista separada por vírgulas com origens exatas, incluindo o domínio de produção do frontend. Mantenha o auto deploy do Render desligado para evitar deploy duplicado.
+
+Versão SemVer inicial do pacote: `0.1.0`. Atualize o `version` e publique uma tag `vX.Y.Z` em um processo de release aprovado.
+
 <p align="center">
   <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
 </p>
@@ -59,7 +105,7 @@ $ pnpm run test:cov
 
 ## WhatsApp Cloud API de teste
 
-O EntreTempo usa o número de teste emitido pela Meta. Configure apenas os destinatários de teste e mantenha a conta de teste sem forma de pagamento. O módulo responde a mensagens recebidas dentro da janela de 24 horas, usando texto e botões interativos. O backend reserva até 1.000 tentativas de envio por mês, por número de teste, como proteção adicional. Esse contador mede somente os envios do EntreTempo. Consulte a [configuração oficial da Cloud API](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started) e as [regras de cobrança e janela de atendimento](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing).
+O Kronos usa o número de teste emitido pela Meta. Configure apenas os destinatários de teste e mantenha a conta de teste sem forma de pagamento. O módulo responde a mensagens recebidas dentro da janela de 24 horas, usando texto e botões interativos. O backend reserva até 1.000 tentativas de envio por mês, por número de teste, como proteção adicional. Esse contador mede somente os envios do Kronos. Consulte a [configuração oficial da Cloud API](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started) e as [regras de cobrança e janela de atendimento](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing).
 
 ### Configuração local
 
@@ -148,9 +194,9 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 ## License
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
-# Autenticação e tema EntreTempo no Keycloak
+# Autenticação e tema Kronos no Keycloak
 
-O frontend usa `keycloak-js@26.2.5` e preserva OIDC Authorization Code com PKCE S256. A configuração do servidor Keycloak não está versionada neste workspace; por isso, a versão do servidor em execução e os ajustes do realm ainda precisam ser confirmados no ambiente. O tema versionado usa `keycloak.v2` (Keycloak 26+) e está em `keycloak/themes/entretempo`.
+O frontend usa `keycloak-js@26.2.5` e preserva OIDC Authorization Code com PKCE S256. A configuração do servidor Keycloak não está versionada neste workspace; por isso, a versão do servidor em execução e os ajustes do realm ainda precisam ser confirmados no ambiente. O tema versionado usa `keycloak.v2` (Keycloak 26+) e está em `keycloak/themes/kronos`.
 
 Crie `kronos_front/.env.local` a partir do exemplo `kronos_front/.env.example`. O ID do cliente público deve ser o cliente OIDC do frontend, sem client secret.
 
@@ -160,10 +206,10 @@ No diretório `kronos_back`, construa a imagem quando for preparar o ambiente (e
 
 ```bash
 docker build --build-arg KEYCLOAK_VERSION=26.2.5 \
-  -f keycloak/Dockerfile -t entretempo-keycloak .
+  -f keycloak/Dockerfile -t kronos-keycloak .
 ```
 
-O Dockerfile parte da imagem oficial, copia o tema para `/opt/keycloak/themes/entretempo` e executa `kc.sh build`. A imagem deve ser iniciada com a configuração de banco, hostname e administração já adotada pelo ambiente. Não coloque senhas de bootstrap ou credenciais no Dockerfile nem no repositório.
+O Dockerfile parte da imagem oficial, copia o tema para `/opt/keycloak/themes/kronos` e executa `kc.sh build`. A imagem deve ser iniciada com a configuração de banco, hostname e administração já adotada pelo ambiente. Não coloque senhas de bootstrap ou credenciais no Dockerfile nem no repositório.
 
 ## Ativar no realm
 
@@ -171,13 +217,13 @@ No Admin Console do realm utilizado pela API (`KEYCLOAK_ISSUER`, atualmente docu
 
 1. Em **Realm settings → Login**, habilite **User registration**, **Login with email** e **Forgot password**. Mantenha `Email as username` desligado se o login também deve aceitar nome de usuário.
 2. Habilite a internacionalização do realm, defina `pt-BR` como idioma padrão e idioma suportado.
-3. Em **Realm settings → Themes**, selecione `entretempo` como **Login theme**.
+3. Em **Realm settings → Themes**, selecione `kronos` como **Login theme**.
 4. Em **Realm settings → User profile → Attributes**, configure `firstName` com o rótulo **Nome completo** e obrigatório; `username` e `email` obrigatórios; `lastName` oculto no cadastro ou opcional. O formulário herdado do Keycloak mantém confirmação de senha e exibe as regras configuradas no password policy.
 5. Defina a política de senha do realm. O tema apresenta os validadores que o Keycloak aplicar durante o cadastro; não há validação paralela no frontend.
-6. Configure SMTP real em **Realm settings → Email** antes de prometer recuperação por e-mail. A tela utiliza o fluxo real `reset-credentials` do Keycloak; sem SMTP, o EntreTempo não simula envio e o Keycloak exibirá o resultado da configuração.
+6. Configure SMTP real em **Realm settings → Email** antes de prometer recuperação por e-mail. A tela utiliza o fluxo real `reset-credentials` do Keycloak; sem SMTP, o Kronos não simula envio e o Keycloak exibirá o resultado da configuração.
 7. No cliente web, mantenha **Standard flow** ativo, tipo público conforme a configuração atual do frontend, PKCE `S256`, e cadastre como redirect URIs apenas as origens e caminhos de callback necessários. Preserve os web origins restritos ao frontend. Habilite os scopes OIDC `profile` e `email` para emitir `preferred_username`, `name` e `email`, e configure um mapper de audience para incluir `kronos-api` no access token: o NestJS valida esse audience distinto em `AuthService`.
 
-O frontend mostra a entrada EntreTempo após `check-sso`; **Entrar** inicia o login OIDC, **Criar conta** abre a tela `register.ftl` do tema EntreTempo no Keycloak e **Esqueci minha senha** abre o login seguro, onde o link de recuperação do Keycloak inicia a solicitação. O formulário de cadastro renderiza os atributos do User Profile do realm, com nome completo, usuário e email; os campos de senha, confirmação, validadores, erros e envio permanecem sob controle do Keycloak, sem coleta de senha em componentes React e sem Resource Owner Password flow.
+O frontend mostra a entrada Kronos após `check-sso`; **Entrar** inicia o login OIDC, **Criar conta** abre a tela `register.ftl` do tema Kronos no Keycloak e **Esqueci minha senha** abre o login seguro, onde o link de recuperação do Keycloak inicia a solicitação. O formulário de cadastro renderiza os atributos do User Profile do realm, com nome completo, usuário e email; os campos de senha, confirmação, validadores, erros e envio permanecem sob controle do Keycloak, sem coleta de senha em componentes React e sem Resource Owner Password flow.
 
 Depois do primeiro login, `AuthProvider` chama `GET /users/me`. `UsersService.syncUser` cria a linha da aplicação por `keycloakId` único com `upsert`; chamadas seguintes atualizam a mesma conta, sem duplicação. O frontend lê `onboardedAt` e abre o onboarding quando ainda não concluído. Email ou username em conflito com outra conta é recusado pela restrição única existente, sem associar contas automaticamente.
 

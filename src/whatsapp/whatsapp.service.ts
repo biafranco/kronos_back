@@ -277,7 +277,7 @@ export class WhatsAppService
         await this.reply(
           job,
           {
-            text: 'Telefone vinculado ao EntreTempo. Envie “ajuda” para ver os comandos.',
+            text: 'Telefone vinculado ao Kronos. Envie “ajuda” para ver os comandos.',
           },
           { ...account, phone: job.phone },
         );
@@ -290,7 +290,7 @@ export class WhatsAppService
     }
     if (job.kind === 'unlinked') {
       await this.reply(job, {
-        text: 'Abra a aba WhatsApp do EntreTempo e gere um código para seu telefone. Envie “vincular” seguido do código.',
+        text: 'Abra a aba WhatsApp do Kronos e gere um código para seu telefone. Envie “vincular” seguido do código.',
       });
       return;
     }

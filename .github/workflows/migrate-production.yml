@@ -1,0 +1,39 @@
+name: Apply reviewed production migrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type APPLY to run pending Prisma migrations on production
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/master' && inputs.confirm == 'APPLY'
+    runs-on: ubuntu-latest
+    environment: production-migrations
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --prod=false
+      - run: pnpm exec prisma validate
+      - name: Apply committed migrations only
+        run: pnpm exec prisma migrate deploy

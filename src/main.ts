@@ -13,11 +13,13 @@ async function bootstrap() {
     { rawBody: true },
   );
 
+const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:3000,http://localhost:5173')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 app.enableCors({
-  origin: [
-    'http://localhost:3000',
-    'http://localhost:5173',
-  ],
+  origin: corsOrigins,
   methods: [
     'GET',
     'POST',
