@@ -1,0 +1,16 @@
+model Category {
+  id        String   @id @default(uuid())
+  name      String
+  color     String?
+  icon      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  userId    String
+  user      User     @relation("Category_user", fields: [userId], references: [id], onDelete: Cascade)
+  tasks     Task[]   @relation("Task_category")
+  habits    Habit[]  @relation("Habit_category")
+  goals     Goal[]   @relation("Goal_category")
+  events    Event[]  @relation("Event_category")
+
+  @@unique([userId, name])
+}

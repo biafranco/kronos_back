@@ -1,0 +1,88 @@
+enum Theme {
+  SYSTEM
+  LIGHT
+  DARK
+}
+
+enum OrganizationStyle {
+  VISUAL
+  SIMPLE
+  DETAILED
+}
+
+enum MainObjective {
+  STUDY
+  WORK
+  HEALTH
+  PERSONAL
+  PROJECTS
+}
+
+enum OrganizationChallenge {
+  FORGET
+  PRIORITIZE
+  CAPTURE
+  LARGE
+  ROUTINE
+  MULTITASK
+}
+
+model User {
+  id                  String                   @id @default(uuid())
+  keycloakId          String                   @unique
+  username            String                   @unique
+  email               String                   @unique
+  name                String
+  avatarUrl           String?
+  timezone            String                   @default("America/Sao_Paulo")
+  onboardedAt         DateTime?
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  preferences         UserPreferences?         @relation("UserPreferences_user")
+  categories          Category[]               @relation("Category_user")
+  tasks               Task[]                   @relation("Task_user")
+  habits              Habit[]                  @relation("Habit_user")
+  goals               Goal[]                   @relation("Goal_user")
+  events              Event[]                  @relation("Event_user")
+  calendarEntries     CalendarEntry[]          @relation("CalendarEntry_user")
+  focusSessions       FocusSession[]           @relation("FocusSession_user")
+  experienceLogs      ExperienceLog[]          @relation("ExperienceLog_user")
+  achievements        UserAchievement[]        @relation("UserAchievement_user")
+  conversations       AIConversation[]         @relation("AIConversation_user")
+  suggestions         AISuggestion[]           @relation("AISuggestion_user")
+  whatsapp            WhatsAppAccount?         @relation("WhatsAppAccount_user")
+  reminders           Reminder[]               @relation("Reminder_user")
+  notifications       Notification[]           @relation("Notification_user")
+  activityLogs        ActivityLog[]            @relation("ActivityLog_user")
+  sentFriendships     Friendship[]             @relation("Friendship_requester")
+  receivedFriendships Friendship[]             @relation("Friendship_recipient")
+  blocks              UserBlock[]              @relation("UserBlock_blocker")
+  blockedBy           UserBlock[]              @relation("UserBlock_blocked")
+  createdGroups       Group[]                  @relation("Group_creator")
+  memberships         GroupMember[]            @relation("GroupMember_user")
+  createdInvitations  GroupInvitation[]        @relation("GroupInvitation_creator")
+  receivedInvitations GroupInvitation[]        @relation("GroupInvitation_recipient")
+  competitionEntries  CompetitionParticipant[] @relation("CompetitionParticipant_user")
+  posts               GroupPost[]              @relation("GroupPost_user")
+  reactions           PostReaction[]           @relation("PostReaction_user")
+  comments            PostComment[]            @relation("PostComment_user")
+  dailyChallenges     DailyChallenge[]         @relation("DailyChallenge_user")
+}
+
+model UserPreferences {
+  id                        String                  @id @default(uuid())
+  mainObjective             MainObjective?
+  challenges                OrganizationChallenge[]
+  organizationStyle         OrganizationStyle?
+  dailyAvailabilityMinutes  Int?
+  theme                     Theme                   @default(SYSTEM)
+  notificationsEnabled      Boolean                 @default(true)
+  socialNotifications       Boolean                 @default(true)
+  aiEnabled                 Boolean                 @default(true)
+  shareStats                Boolean                 @default(false)
+  createdAt                 DateTime                @default(now())
+  updatedAt                 DateTime                @updatedAt
+  userId                    String                  @unique
+  dailyWorkloadLimitMinutes Int?
+  user                      User                    @relation("UserPreferences_user", fields: [userId], references: [id], onDelete: Cascade)
+}

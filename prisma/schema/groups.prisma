@@ -1,0 +1,58 @@
+enum GroupVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum GroupRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+model Group {
+  id           String            @id @default(uuid())
+  name         String
+  description  String?
+  imageUrl     String?
+  visibility   GroupVisibility   @default(PRIVATE)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  creatorId    String
+  creator      User              @relation("Group_creator", fields: [creatorId], references: [id], onDelete: Cascade)
+  members      GroupMember[]     @relation("GroupMember_group")
+  invitations  GroupInvitation[] @relation("GroupInvitation_group")
+  competitions Competition[]     @relation("Competition_group")
+  posts        GroupPost[]       @relation("GroupPost_group")
+}
+
+model GroupMember {
+  id        String    @id @default(uuid())
+  role      GroupRole @default(MEMBER)
+  joinedAt  DateTime  @default(now())
+  leftAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  userId    String
+  user      User      @relation("GroupMember_user", fields: [userId], references: [id], onDelete: Cascade)
+  groupId   String
+  group     Group     @relation("GroupMember_group", fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+}
+
+model GroupInvitation {
+  id          String    @id @default(uuid())
+  codeHash    String    @unique
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  maxUses     Int?
+  uses        Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  groupId     String
+  group       Group     @relation("GroupInvitation_group", fields: [groupId], references: [id], onDelete: Cascade)
+  creatorId   String
+  creator     User      @relation("GroupInvitation_creator", fields: [creatorId], references: [id], onDelete: Cascade)
+  recipientId String?
+  recipient   User?     @relation("GroupInvitation_recipient", fields: [recipientId], references: [id], onDelete: SetNull)
+}

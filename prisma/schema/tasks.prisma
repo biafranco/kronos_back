@@ -1,0 +1,61 @@
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum Origin {
+  MANUAL
+  AI
+  WHATSAPP
+}
+
+model Task {
+  id               String          @id @default(uuid())
+  title            String
+  description      String?
+  priority         Priority        @default(MEDIUM)
+  status           TaskStatus      @default(PENDING)
+  origin           Origin          @default(MANUAL)
+  dueAt            DateTime?
+  estimatedMinutes Int?
+  completedAt      DateTime?
+  archivedAt       DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  userId           String
+  user             User            @relation("Task_user", fields: [userId], references: [id], onDelete: Cascade)
+  categoryId       String?
+  category         Category?       @relation("Task_category", fields: [categoryId], references: [id], onDelete: SetNull)
+  subtasks         Subtask[]       @relation("Subtask_task")
+  milestones       GoalMilestone[] @relation("GoalMilestone_task")
+  calendarEntries  CalendarEntry[] @relation("CalendarEntry_task")
+  focusSessions    FocusSession[]  @relation("FocusSession_task")
+  suggestions      AISuggestion[]  @relation("AISuggestion_task")
+  reminders        Reminder[]      @relation("Reminder_task")
+
+  @@index([userId, status, dueAt])
+}
+
+model Subtask {
+  id               String         @id @default(uuid())
+  title            String
+  position         Int
+  estimatedMinutes Int?
+  completedAt      DateTime?
+  origin           Origin         @default(MANUAL)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  taskId           String
+  task             Task           @relation("Subtask_task", fields: [taskId], references: [id], onDelete: Cascade)
+  focusSessions    FocusSession[] @relation("FocusSession_subtask")
+
+  @@index([taskId, position])
+}

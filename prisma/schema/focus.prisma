@@ -1,0 +1,41 @@
+enum FocusPhase {
+  FOCUS
+  BREAK
+}
+
+enum FocusStatus {
+  RUNNING
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+model FocusSession {
+  id             String       @id @default(uuid())
+  phase          FocusPhase   @default(FOCUS)
+  status         FocusStatus  @default(PAUSED)
+  plannedSeconds Int
+  elapsedSeconds Int          @default(0)
+  startedAt      DateTime?
+  lastResumedAt  DateTime?
+  endedAt        DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  userId         String
+  user           User         @relation("FocusSession_user", fields: [userId], references: [id], onDelete: Cascade)
+  taskId         String?
+  task           Task?        @relation("FocusSession_task", fields: [taskId], references: [id], onDelete: SetNull)
+  subtaskId      String?
+  subtask        Subtask?     @relation("FocusSession_subtask", fields: [subtaskId], references: [id], onDelete: SetNull)
+  pauses         FocusPause[] @relation("FocusPause_session")
+}
+
+model FocusPause {
+  id        String       @id @default(uuid())
+  startedAt DateTime
+  endedAt   DateTime?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  sessionId String
+  session   FocusSession @relation("FocusPause_session", fields: [sessionId], references: [id], onDelete: Cascade)
+}

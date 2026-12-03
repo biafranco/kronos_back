@@ -1,0 +1,72 @@
+enum AIRole {
+  USER
+  ASSISTANT
+}
+
+enum SuggestionType {
+  DECOMPOSITION
+  PRIORITIZATION
+  DAILY_PLAN
+  WEEKLY_PLAN
+  INSIGHT
+  NEXT_ACTION
+  RESCHEDULE
+  CREATE_ACTIVITY
+  ONBOARDING
+}
+
+enum SuggestionStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+model AIConversation {
+  id        String      @id @default(uuid())
+  title     String?
+  origin    Origin      @default(MANUAL)
+  whatsapp  WhatsAppAccount?
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  userId    String
+  user      User        @relation("AIConversation_user", fields: [userId], references: [id], onDelete: Cascade)
+  messages  AIMessage[] @relation("AIMessage_conversation")
+}
+
+model AIMessage {
+  id             String         @id @default(uuid())
+  role           AIRole
+  content        String
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  conversationId String
+  conversation   AIConversation @relation("AIMessage_conversation", fields: [conversationId], references: [id], onDelete: Cascade)
+  suggestions    AISuggestion[] @relation("AISuggestion_message")
+}
+
+model AISuggestion {
+  id         String           @id @default(uuid())
+  type       SuggestionType
+  status     SuggestionStatus @default(PENDING)
+  title      String
+  reason     String
+  payload    Json
+  evidence   Json?
+  resolvedAt DateTime?
+  expiresAt  DateTime?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  userId     String
+  user       User             @relation("AISuggestion_user", fields: [userId], references: [id], onDelete: Cascade)
+  messageId  String?
+  message    AIMessage?       @relation("AISuggestion_message", fields: [messageId], references: [id], onDelete: SetNull)
+  taskId     String?
+  task       Task?            @relation("AISuggestion_task", fields: [taskId], references: [id], onDelete: SetNull)
+}
+
+model AIRateLimit {
+  key String @id
+  window Int
+  count Int
+}

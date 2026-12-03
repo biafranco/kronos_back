@@ -1,0 +1,38 @@
+model Reminder {
+  id            String         @id @default(uuid())
+  scheduledAt   DateTime
+  minuteOfDay   Int?
+  weekdays      Int[]
+  active        Boolean        @default(true)
+  lastSentAt    DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  userId        String
+  user          User           @relation("Reminder_user", fields: [userId], references: [id], onDelete: Cascade)
+  taskId        String?
+  task          Task?          @relation("Reminder_task", fields: [taskId], references: [id], onDelete: SetNull)
+  habitId       String?
+  habit         Habit?         @relation("Reminder_habit", fields: [habitId], references: [id], onDelete: SetNull)
+  goalId        String?
+  goal          Goal?          @relation("Reminder_goal", fields: [goalId], references: [id], onDelete: SetNull)
+  eventId       String?
+  event         Event?         @relation("Reminder_event", fields: [eventId], references: [id], onDelete: SetNull)
+  notifications Notification[] @relation("Notification_reminder")
+}
+
+model Notification {
+  id          String    @id @default(uuid())
+  title       String
+  body        String
+  type        String
+  readAt      DateTime?
+  deliveryKey String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  userId      String
+  user        User      @relation("Notification_user", fields: [userId], references: [id], onDelete: Cascade)
+  reminderId  String?
+  reminder    Reminder? @relation("Notification_reminder", fields: [reminderId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, deliveryKey])
+}

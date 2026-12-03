@@ -1,0 +1,59 @@
+model ExperienceLog {
+  id         String   @id @default(uuid())
+  points     Int
+  sourceKey  String
+  reason     String
+  occurredAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  userId     String
+  user       User     @relation("ExperienceLog_user", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sourceKey])
+}
+
+model Achievement {
+  id          String            @id @default(uuid())
+  code        String            @unique
+  title       String
+  description String
+  icon        String?
+  xp          Int
+  criterion   String
+  threshold   Int
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  users       UserAchievement[] @relation("UserAchievement_achievement")
+}
+
+model UserAchievement {
+  id            String      @id @default(uuid())
+  earnedAt      DateTime    @default(now())
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  userId        String
+  user          User        @relation("UserAchievement_user", fields: [userId], references: [id], onDelete: Cascade)
+  achievementId String
+  achievement   Achievement @relation("UserAchievement_achievement", fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+}
+
+model DailyChallenge {
+  id          String    @id @default(uuid())
+  date        DateTime  @db.Date
+  code        String
+  title       String
+  description String
+  criterion   String
+  threshold   Int
+  xp          Int
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  userId String
+  user   User   @relation("DailyChallenge_user", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+}

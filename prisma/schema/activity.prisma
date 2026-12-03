@@ -1,0 +1,14 @@
+model ActivityLog {
+  id         String   @id @default(uuid())
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  occurredAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  userId     String
+  user       User     @relation("ActivityLog_user", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, occurredAt])
+}

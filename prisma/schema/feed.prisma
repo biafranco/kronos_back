@@ -1,0 +1,61 @@
+enum PostType {
+  CHECK_IN
+  ACTIVITY
+  ACHIEVEMENT
+  ANNOUNCEMENT
+  RESULT
+}
+
+model GroupPost {
+  id            String           @id @default(uuid())
+  type          PostType         @default(CHECK_IN)
+  content       String?
+  deletedAt     DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  userId        String
+  user          User             @relation("GroupPost_user", fields: [userId], references: [id], onDelete: Cascade)
+  groupId       String
+  group         Group            @relation("GroupPost_group", fields: [groupId], references: [id], onDelete: Cascade)
+  competitionId String?
+  competition   Competition?     @relation("GroupPost_competition", fields: [competitionId], references: [id], onDelete: SetNull)
+  attachments   PostAttachment[] @relation("PostAttachment_post")
+  reactions     PostReaction[]   @relation("PostReaction_post")
+  comments      PostComment[]    @relation("PostComment_post")
+}
+
+model PostAttachment {
+  id         String    @id @default(uuid())
+  url        String
+  storageKey String
+  mimeType   String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  postId     String
+  post       GroupPost @relation("PostAttachment_post", fields: [postId], references: [id], onDelete: Cascade)
+}
+
+model PostReaction {
+  id        String    @id @default(uuid())
+  reaction  String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  userId    String
+  user      User      @relation("PostReaction_user", fields: [userId], references: [id], onDelete: Cascade)
+  postId    String
+  post      GroupPost @relation("PostReaction_post", fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId, reaction])
+}
+
+model PostComment {
+  id        String    @id @default(uuid())
+  content   String
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  userId    String
+  user      User      @relation("PostComment_user", fields: [userId], references: [id], onDelete: Cascade)
+  postId    String
+  post      GroupPost @relation("PostComment_post", fields: [postId], references: [id], onDelete: Cascade)
+}

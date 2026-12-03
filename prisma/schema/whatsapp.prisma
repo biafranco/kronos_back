@@ -1,0 +1,46 @@
+model WhatsAppAccount {
+  id            String            @id @default(uuid())
+  phone         String?           @unique
+  verifiedAt    DateTime?
+  active        Boolean           @default(false)
+  linkCodeHash  String?
+  linkExpiresAt DateTime?
+  linkPhone     String?
+  linkIssuedAt  DateTime?
+  linkAttempts  Int               @default(0)
+  conversationId String?          @unique
+  conversation  AIConversation?   @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  userId        String            @unique
+  user          User              @relation("WhatsAppAccount_user", fields: [userId], references: [id], onDelete: Cascade)
+  messages      WhatsAppMessage[] @relation("WhatsAppMessage_account")
+
+  @@index([linkPhone])
+}
+
+model WhatsAppMessage {
+  id          String          @id @default(uuid())
+  providerId  String          @unique
+  inbound     Boolean
+  content     String
+  status      String
+  processedAt DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  accountId   String
+  account     WhatsAppAccount @relation("WhatsAppMessage_account", fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, createdAt])
+}
+
+
+model WhatsAppInbound {
+  providerId String   @id
+  payload    Json?
+  status     String   @default("PENDING")
+  receivedAt DateTime @default(now())
+  claimedAt  DateTime?
+
+  @@index([status, receivedAt])
+}

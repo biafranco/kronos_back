@@ -1,0 +1,31 @@
+model Goal {
+  id              String          @id @default(uuid())
+  title           String
+  description     String?
+  dueAt           DateTime?
+  completedAt     DateTime?
+  archivedAt      DateTime?
+  origin          Origin          @default(MANUAL)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  userId          String
+  user            User            @relation("Goal_user", fields: [userId], references: [id], onDelete: Cascade)
+  categoryId      String?
+  category        Category?       @relation("Goal_category", fields: [categoryId], references: [id], onDelete: SetNull)
+  milestones      GoalMilestone[] @relation("GoalMilestone_goal")
+  calendarEntries CalendarEntry[] @relation("CalendarEntry_goal")
+  reminders       Reminder[]      @relation("Reminder_goal")
+}
+
+model GoalMilestone {
+  id          String    @id @default(uuid())
+  title       String
+  position    Int
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  goalId      String
+  goal        Goal      @relation("GoalMilestone_goal", fields: [goalId], references: [id], onDelete: Cascade)
+  taskId      String?
+  task        Task?     @relation("GoalMilestone_task", fields: [taskId], references: [id], onDelete: SetNull)
+}

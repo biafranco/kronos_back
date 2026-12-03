@@ -1,0 +1,48 @@
+model Habit {
+  id              String          @id @default(uuid())
+  name            String
+  description     String?
+  icon            String?
+  weekdays        Int[]
+  startDate       DateTime        @db.Date
+  endDate         DateTime?       @db.Date
+  targetAmount    Float           @default(1)
+  unit            String?
+  archivedAt      DateTime?
+  origin          Origin          @default(MANUAL)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  userId          String
+  user            User            @relation("Habit_user", fields: [userId], references: [id], onDelete: Cascade)
+  categoryId      String?
+  category        Category?       @relation("Habit_category", fields: [categoryId], references: [id], onDelete: SetNull)
+  logs            HabitLog[]      @relation("HabitLog_habit")
+  schedules       HabitSchedule[] @relation("HabitSchedule_habit")
+  calendarEntries CalendarEntry[] @relation("CalendarEntry_habit")
+  reminders       Reminder[]      @relation("Reminder_habit")
+}
+
+model HabitLog {
+  id          String    @id @default(uuid())
+  date        DateTime  @db.Date
+  amount      Float     @default(0)
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  habitId     String
+  habit       Habit     @relation("HabitLog_habit", fields: [habitId], references: [id], onDelete: Cascade)
+
+  @@unique([habitId, date])
+}
+
+model HabitSchedule {
+  id              String   @id @default(uuid())
+  minuteOfDay     Int
+  durationMinutes Int      @default(5)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  habitId         String
+  habit           Habit    @relation("HabitSchedule_habit", fields: [habitId], references: [id], onDelete: Cascade)
+
+  @@unique([habitId, minuteOfDay])
+}

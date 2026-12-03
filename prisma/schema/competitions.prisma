@@ -1,0 +1,129 @@
+enum CompetitionStatus {
+  DRAFT
+  OPEN
+  ACTIVE
+  FINISHED
+  CANCELLED
+}
+
+enum CompetitionMetric {
+  TASKS
+  HABITS
+  FOCUS_MINUTES
+  GOALS
+  XP
+  ACTIVE_DAYS
+  CHECK_INS
+}
+
+enum CompetitionStakeType {
+  REWARD
+  PENALTY
+}
+
+enum CompetitionStakeTarget {
+  WINNER
+  LAST_PLACE
+  NON_WINNERS
+  BELOW_TARGET
+}
+
+enum StakeFulfillmentStatus {
+  PENDING
+  FULFILLED
+  WAIVED
+}
+
+model Competition {
+  id           String                   @id @default(uuid())
+  name         String
+  description  String?
+  startsAt     DateTime
+  endsAt       DateTime
+  status       CompetitionStatus        @default(DRAFT)
+  targetScore  Int?
+  finishedAt   DateTime?
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+  groupId      String
+  group        Group                    @relation("Competition_group", fields: [groupId], references: [id], onDelete: Cascade)
+  rules        CompetitionRule[]        @relation("CompetitionRule_competition")
+  participants CompetitionParticipant[] @relation("CompetitionParticipant_competition")
+  stakes       CompetitionStake[]       @relation("CompetitionStake_competition")
+  posts        GroupPost[]              @relation("GroupPost_competition")
+}
+
+model CompetitionRule {
+  id            String                @id @default(uuid())
+  metric        CompetitionMetric
+  pointsPerUnit Int
+  dailyCap      Int?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  competitionId String
+  competition   Competition           @relation("CompetitionRule_competition", fields: [competitionId], references: [id], onDelete: Cascade)
+  scores        CompetitionScoreLog[] @relation("CompetitionScoreLog_rule")
+
+  @@unique([competitionId, metric])
+}
+
+model CompetitionParticipant {
+  id            String                @id @default(uuid())
+  acceptedAt    DateTime              @default(now())
+  withdrawnAt   DateTime?
+  finalScore    Int?
+  finalRank     Int?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  userId        String
+  user          User                  @relation("CompetitionParticipant_user", fields: [userId], references: [id], onDelete: Cascade)
+  competitionId String
+  competition   Competition           @relation("CompetitionParticipant_competition", fields: [competitionId], references: [id], onDelete: Cascade)
+  scores        CompetitionScoreLog[] @relation("CompetitionScoreLog_participant")
+  fulfillments  StakeFulfillment[]    @relation("StakeFulfillment_participant")
+
+  @@unique([competitionId, userId])
+}
+
+model CompetitionScoreLog {
+  id            String                 @id @default(uuid())
+  sourceKey     String
+  units         Int
+  points        Int
+  occurredAt    DateTime
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  participantId String
+  participant   CompetitionParticipant @relation("CompetitionScoreLog_participant", fields: [participantId], references: [id], onDelete: Cascade)
+  ruleId        String
+  rule          CompetitionRule        @relation("CompetitionScoreLog_rule", fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@unique([participantId, ruleId, sourceKey])
+}
+
+model CompetitionStake {
+  id            String                 @id @default(uuid())
+  type          CompetitionStakeType
+  target        CompetitionStakeTarget
+  description   String
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  competitionId String
+  competition   Competition            @relation("CompetitionStake_competition", fields: [competitionId], references: [id], onDelete: Cascade)
+  fulfillments  StakeFulfillment[]     @relation("StakeFulfillment_stake")
+}
+
+model StakeFulfillment {
+  id            String                 @id @default(uuid())
+  status        StakeFulfillmentStatus @default(PENDING)
+  fulfilledAt   DateTime?
+  note          String?
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  stakeId       String
+  stake         CompetitionStake       @relation("StakeFulfillment_stake", fields: [stakeId], references: [id], onDelete: Cascade)
+  participantId String
+  participant   CompetitionParticipant @relation("StakeFulfillment_participant", fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@unique([stakeId, participantId])
+}

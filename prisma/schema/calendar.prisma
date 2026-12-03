@@ -1,0 +1,37 @@
+model Event {
+  id          String     @id @default(uuid())
+  title       String
+  description String?
+  location    String?
+  startsAt    DateTime
+  endsAt      DateTime
+  allDay      Boolean    @default(false)
+  origin      Origin     @default(MANUAL)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  userId      String
+  user        User       @relation("Event_user", fields: [userId], references: [id], onDelete: Cascade)
+  categoryId  String?
+  category    Category?  @relation("Event_category", fields: [categoryId], references: [id], onDelete: SetNull)
+  reminders   Reminder[] @relation("Reminder_event")
+
+  @@index([userId, startsAt])
+}
+
+model CalendarEntry {
+  id        String   @id @default(uuid())
+  startsAt  DateTime
+  endsAt    DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  userId    String
+  user      User     @relation("CalendarEntry_user", fields: [userId], references: [id], onDelete: Cascade)
+  taskId    String?
+  task      Task?    @relation("CalendarEntry_task", fields: [taskId], references: [id], onDelete: SetNull)
+  habitId   String?
+  habit     Habit?   @relation("CalendarEntry_habit", fields: [habitId], references: [id], onDelete: SetNull)
+  goalId    String?
+  goal      Goal?    @relation("CalendarEntry_goal", fields: [goalId], references: [id], onDelete: SetNull)
+
+  @@index([userId, startsAt])
+}
