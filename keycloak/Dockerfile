@@ -1,10 +1,10 @@
-ARG KEYCLOAK_VERSION=26.2.5
-FROM quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}
+FROM quay.io/keycloak/keycloak:26.4.0
 
-# Build from kronos_back/ so the versioned EntreTempo login theme is included.
+ENV KC_DB=postgres
+
 COPY --chown=keycloak:keycloak keycloak/themes/entretempo /opt/keycloak/themes/entretempo
 
-# Build the optimized image with:
-# docker build -f keycloak/Dockerfile -t entretempo-keycloak .
-# (The runtime realm configuration remains managed by the Keycloak operator.)
 RUN /opt/keycloak/bin/kc.sh build
+
+ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]
+CMD ["start", "--optimized"]

@@ -1,0 +1,150 @@
+:root,
+.pf-v5-theme-dark {
+  color-scheme: dark;
+  --pf-v5-global--BackgroundColor--100: #10121c;
+  --pf-v5-global--Color--100: #f4f5fb;
+  --pf-v5-global--Color--200: #a6a9bb;
+  --pf-v5-global--primary-color--dark-100: #748ff4;
+  --pf-v5-global--BorderColor--100: rgb(255 255 255 / 10%);
+  --pf-v5-global--primary-color--100: #91a9ff;
+  --pf-v5-global--link--Color: #a9baff;
+}
+
+#keycloak-bg,
+.login-pf {
+  min-height: 100vh;
+  color: #f4f5fb;
+  background:
+    radial-gradient(ellipse at 18% 12%, rgb(91 117 232 / 13%), transparent 42%),
+    radial-gradient(ellipse at 85% 90%, rgb(130 86 196 / 9%), transparent 36%),
+    #10121c;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.pf-v5-c-login,
+.pf-v5-c-login__container {
+  min-height: 100vh;
+}
+
+.pf-v5-c-login__header {
+  padding: 2rem 1rem 1.25rem;
+}
+
+#kc-header-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  color: #f4f5fb;
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  text-transform: none;
+}
+
+#kc-header-wrapper::before {
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: 0 0 auto;
+  content: "";
+  background: url("../img/kronos-mark.svg") center / contain no-repeat;
+}
+
+.pf-v5-c-login__main {
+  width: min(100% - 2rem, 27rem);
+  margin: 0 auto 2rem;
+  padding: clamp(1.4rem, 5vw, 2.25rem);
+  color: #f4f5fb;
+  background: rgb(29 32 47 / 96%);
+  border: 1px solid rgb(255 255 255 / 9%);
+  border-radius: 1.5rem;
+  box-shadow: 0 24px 80px rgb(0 0 0 / 35%);
+}
+
+.pf-v5-c-title,
+.pf-v5-c-login__main-title {
+  color: #f4f5fb;
+  font-size: clamp(1.4rem, 4vw, 1.75rem);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+
+.pf-v5-c-form__label,
+.pf-v5-c-check__label,
+.pf-v5-c-login__main-footer-band {
+  color: #d6d8e3;
+}
+
+.pf-v5-c-form-control,
+.pf-v5-c-form-control input,
+.pf-v5-c-form-control select,
+.pf-v5-c-form-control textarea,
+.pf-v5-c-login__main .pf-v5-c-form-control {
+  min-height: 2.9rem;
+  color: #f4f5fb;
+  background-color: #171a27;
+  border-color: rgb(255 255 255 / 12%);
+  border-radius: 0.75rem;
+  box-shadow: none;
+}
+
+.pf-v5-c-form-control:focus-within {
+  border-color: #91a9ff;
+  box-shadow: 0 0 0 3px rgb(145 169 255 / 18%);
+}
+
+.pf-v5-c-button.pf-m-primary {
+  min-height: 2.9rem;
+  color: #111528;
+  font-weight: 650;
+  background-color: #91a9ff;
+  border: 0;
+  border-radius: 0.75rem;
+}
+
+.pf-v5-c-button.pf-m-primary:hover {
+  background-color: #a8b9ff;
+}
+
+.pf-v5-c-login__main-footer,
+.pf-v5-c-login__main-footer-band {
+  color: #a6a9bb;
+  border-color: rgb(255 255 255 / 8%);
+}
+
+.pf-v5-c-alert {
+  border-radius: 0.75rem;
+}
+
+.pf-v5-c-form__helper-text,
+.pf-v5-c-helper-text {
+  color: #a6a9bb;
+}
+
+.kronos-register-intro {
+  margin: 0 0 1.25rem;
+  color: #a6a9bb;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+a {
+  color: #a9baff;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  color: #c4ceff;
+}
+
+@media (max-width: 480px) {
+  .pf-v5-c-login__header {
+    padding-top: 1.25rem;
+  }
+
+  .pf-v5-c-login__main {
+    width: min(100% - 1.25rem, 27rem);
+    margin-bottom: 1rem;
+    border-radius: 1.25rem;
+  }
+}
