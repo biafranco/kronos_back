@@ -1,15 +1,15 @@
+import { HistoryPageDto } from '../shared/dtos/history-page.dto.js';
 import {
   Controller,
   Get,
+  Query,
   Post,
   Delete,
   Param,
   Body,
-  UseGuards,
   ParseUUIDPipe,
 } from '@nestjs/common';
 
-import { JwtGuard } from '../auth/guards/jwt/jwt.guard.js';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 
@@ -24,7 +24,6 @@ import {
 } from './dtos/send-message.dto.js';
 
 @Controller('ai')
-@UseGuards(JwtGuard)
 export class AIController {
   constructor(
     private readonly aiService: AIService,
@@ -32,8 +31,8 @@ export class AIController {
   ) {}
 
   @Get('conversations')
-  listConversations(@CurrentUser() user: AuthenticatedUser) {
-    return this.aiService.listConversations(user.sub);
+  listConversations(@CurrentUser() user: AuthenticatedUser, @Query() page: HistoryPageDto) {
+    return this.aiService.listConversations(user.sub, page);
   }
 
   @Post('conversations')

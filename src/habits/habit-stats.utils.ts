@@ -94,7 +94,13 @@ export function calculateHabitStats(
 
   const todayLog = logs.get(dateKey(today));
 
+  const tomorrow = addDays(today, 1);
+  const nextStart = habit.startDate > tomorrow ? habit.startDate : tomorrow;
+  const nextDate = Array.from({ length: 7 }, (_, offset) => addDays(nextStart, offset))
+    .find((day) => isScheduled(habit, day));
+
   return {
+    nextScheduledDate: nextDate ? dateKey(nextDate) : null,
     currentStreak,
     bestStreak,
     scheduledToday: isScheduled(habit, today),

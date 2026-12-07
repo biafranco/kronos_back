@@ -2,23 +2,33 @@ name: CI
 
 on:
   push:
+    branches: [master]
   pull_request:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Reviewed master commit SHA to deploy to production
+        required: true
+        type: string
 
 permissions:
   contents: read
-  pull-requests: read
 
 concurrency:
-  group: ci-backend-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-backend-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   verify:
     name: Build, tests, coverage and quality gate
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      # Prisma config requires a URL, but all CI tests mock persistence.
+      # Unit/HTTP doubles use a fictitious URL; the integration runner replaces it.
       DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
       AI_ENABLED: "false"
       WHATSAPP_ENABLED: "false"
@@ -26,10 +36,12 @@ jobs:
       KEYCLOAK_CLIENT_ID: kronos-api
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 12.23.0
           run_install: false
 
       - uses: actions/setup-node@v4
@@ -46,19 +58,32 @@ jobs:
       - name: Generate Prisma Client
         run: pnpm exec prisma generate
 
-      - name: ESLint
+      - name: Oxlint
         run: pnpm lint
 
       - name: TypeScript
         run: pnpm typecheck
 
       - name: Unit tests with LCOV coverage
-        run: pnpm test:cov
+        run: pnpm exec vitest run --coverage --reporter=default --reporter=blob --outputFile=coverage-blobs/unit.json
 
-      - name: HTTP and integration tests
+      - name: HTTP contract tests
         run: pnpm test:e2e
 
+      - name: PostgreSQL integration and authorization
+        run: pnpm test:integration --coverage --reporter=default --reporter=blob --outputFile=coverage-blobs/integration.json
+
+      - name: Combine backend coverage
+        run: pnpm exec vitest run --merge-reports=coverage-blobs --coverage
+
+      - name: Verify upgrade of legacy synthetic data
+        run: pnpm test:integration --upgrade
+
+      - name: Audit dependencies
+        run: pnpm audit --audit-level=high
+
       - name: Upload coverage to Codecov
+        if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
         uses: codecov/codecov-action@v5
         with:
           files: ./coverage/lcov.info
@@ -66,12 +91,13 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: SonarCloud analysis
+        if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
         uses: SonarSource/sonarqube-scan-action@v6
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
           args: >-
-            -Dsonar.qualitygate.wait=false
+            -Dsonar.qualitygate.wait=true
 
       - name: Production build
         run: pnpm build
@@ -79,18 +105,41 @@ jobs:
   deploy-render:
     name: Deploy Render after CI
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.release_sha == github.sha
     runs-on: ubuntu-latest
     environment: production
     concurrency:
-      group: render-production
+      group: kronos-production
       cancel-in-progress: false
+    timeout-minutes: 25
     steps:
-      - name: Trigger Render deploy for this commit
+      - name: Deploy and verify the approved revision on Render
         env:
-          DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-          COMMIT_SHA: ${{ github.sha }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
         run: |
-          test -n "$DEPLOY_HOOK"
-          curl --fail --silent --show-error --output /dev/null \
-            --get --data-urlencode "ref=$COMMIT_SHA" "$DEPLOY_HOOK"
+          test -n "$RENDER_API_KEY"
+          [[ "$SERVICE_ID" =~ ^srv-[a-zA-Z0-9]+$ ]]
+          api="https://api.render.com/v1/services/$SERVICE_ID/deploys"
+          authorization="Authorization: Bearer $RENDER_API_KEY"
+          payload=$(jq -cn --arg sha "$GITHUB_SHA" '{commitId: $sha}')
+          deployment=$(curl --fail --silent --show-error --max-time 30 \
+            --header "$authorization" --header 'Content-Type: application/json' \
+            --data "$payload" "$api")
+          id=$(jq -er '.id | select(test("^dep-[a-zA-Z0-9]+$"))' <<<"$deployment")
+          for attempt in {1..100}; do
+            deployment=$(curl --fail --silent --show-error --max-time 15 \
+              --header "$authorization" "$api/$id")
+            status=$(jq -er .status <<<"$deployment")
+            case "$status" in
+              live)
+                test "$(jq -er .commit.id <<<"$deployment")" = "$GITHUB_SHA"
+                echo "Render deploy $id is live at $GITHUB_SHA"
+                exit 0
+                ;;
+              *_failed|canceled|cancelled|deactivated) exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "Render deploy $id did not reach live. Verify its state before running migrations."
+          exit 1

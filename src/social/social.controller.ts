@@ -1,3 +1,5 @@
+import { HistoryPageDto } from '../shared/dtos/history-page.dto.js';
+import { FriendPageDto } from './friend-page.dto.js';
 import {
   BadRequestException,
   Body,
@@ -9,7 +11,6 @@ import {
   Patch,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import {
   CompetitionMetric,
@@ -20,7 +21,6 @@ import {
 } from '@prisma/client';
 import { z } from 'zod';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
-import { JwtGuard } from '../auth/guards/jwt/jwt.guard.js';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
 import { SocialAccessService } from './social-access.service.js';
 import { FriendsService } from './friends.service.js';
@@ -73,7 +73,6 @@ const competition = z.strictObject({
 });
 
 @Controller('social')
-@UseGuards(JwtGuard)
 export class SocialController {
   constructor(
     private readonly access: SocialAccessService,
@@ -87,8 +86,11 @@ export class SocialController {
   }
 
   @Get('friends')
-  async listFriends(@CurrentUser() user: AuthenticatedUser) {
-    return this.friends.list(await this.id(user));
+  async listFriends(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() page: FriendPageDto,
+  ) {
+    return this.friends.list(await this.id(user), page);
   }
 
   @Get('people')
@@ -96,10 +98,7 @@ export class SocialController {
     @CurrentUser() user: AuthenticatedUser,
     @Query('q') value: unknown,
   ) {
-    return this.friends.search(
-      await this.id(user),
-      parse(emailQuery, value),
-    );
+    return this.friends.search(await this.id(user), parse(emailQuery, value));
   }
 
   @Get('people/:id')
@@ -156,8 +155,11 @@ export class SocialController {
   }
 
   @Get('groups')
-  async listGroups(@CurrentUser() user: AuthenticatedUser) {
-    return this.groups.list(await this.id(user));
+  async listGroups(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() page: HistoryPageDto,
+  ) {
+    return this.groups.list(await this.id(user), page);
   }
 
   @Get('groups/public')
@@ -276,8 +278,11 @@ export class SocialController {
   }
 
   @Get('competitions')
-  async listCompetitions(@CurrentUser() user: AuthenticatedUser) {
-    return this.competitions.list(await this.id(user));
+  async listCompetitions(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() page: HistoryPageDto,
+  ) {
+    return this.competitions.list(await this.id(user), page);
   }
 
   @Get('competitions/:id')
@@ -307,6 +312,14 @@ export class SocialController {
   ) {
     parse(z.strictObject({ accepted: z.literal(true) }), body);
     return this.competitions.participate(await this.id(user), id);
+  }
+
+  @Post('competitions/:id/finalize')
+  async finalizeCompetition(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.competitions.finalize(await this.id(user), id);
   }
 
   @Post('competitions/:id/check-ins')

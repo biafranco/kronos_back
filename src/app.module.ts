@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtGuard } from './auth/guards/jwt/jwt.guard.js';
+import { ApiAbuseGuard } from './auth/api-abuse.guard.js';
 import { AIModule } from './ai/ai.module.js';
 import { WhatsAppModule } from './whatsapp/whatsapp.module.js';
 import { SocialModule } from './social/social.module.js';
@@ -39,6 +42,10 @@ import { GamificationModule } from './gamification/gamification.module.js';
     SocialModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    { provide: APP_GUARD, useExisting: JwtGuard },
+    { provide: APP_GUARD, useClass: ApiAbuseGuard },
+  ],
 })
 export class AppModule {}

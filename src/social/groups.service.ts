@@ -1,3 +1,4 @@
+import type { HistoryPageDto } from '../shared/dtos/history-page.dto.js';
 import {
   BadRequestException,
   ConflictException,
@@ -34,11 +35,17 @@ export class GroupsService {
     private readonly access: SocialAccessService,
   ) {}
 
-  async list(userId: string) {
+  async list(userId: string, { after, limit = 50 }: HistoryPageDto = {}) {
+    const cursor = after
+      ? { groupId_userId: { groupId: after, userId } }
+      : undefined;
+    if (after) await this.access.member(this.prisma, userId, after);
     const memberships = await this.prisma.groupMember.findMany({
-      where: { userId, leftAt: null },
+      where: { userId, leftAt: null, group: { archivedAt: null } },
       select: { role: true, group: { select: groupFields } },
-      orderBy: { joinedAt: 'desc' },
+      orderBy: [{ joinedAt: 'desc' }, { groupId: 'desc' }],
+      take: limit,
+      ...(cursor && { cursor, skip: 1 }),
     });
     return memberships.map(({ role, group }) => ({ ...group, role }));
   }
@@ -47,6 +54,7 @@ export class GroupsService {
     return this.prisma.group.findMany({
       where: {
         visibility: 'PUBLIC',
+        archivedAt: null,
         ...(query && { name: { contains: query, mode: 'insensitive' } }),
         members: { none: { userId, leftAt: null } },
       },
@@ -99,9 +107,27 @@ export class GroupsService {
       const member = await this.access.member(tx, userId, id);
       if (member.role !== 'OWNER')
         throw new ForbiddenException(
-          'Apenas o proprietário pode excluir o grupo.',
+          'Apenas o proprietário pode arquivar o grupo.',
         );
-      await tx.group.delete({ where: { id } });
+      const now = new Date();
+      if (
+        await tx.competition.count({
+          where: {
+            groupId: id,
+            status: { in: ['OPEN', 'ACTIVE'] },
+            endsAt: { gt: now },
+          },
+        })
+      ) {
+        throw new ConflictException(
+          'Aguarde o encerramento das competições para arquivar o grupo.',
+        );
+      }
+      await tx.group.update({ where: { id }, data: { archivedAt: now } });
+      await tx.groupInvitation.updateMany({
+        where: { groupId: id, revokedAt: null, uses: 0 },
+        data: { revokedAt: now },
+      });
       return { id };
     });
   }
@@ -122,7 +148,7 @@ export class GroupsService {
   join(userId: string, id: string) {
     return this.access.transaction(async (tx) => {
       const group = await tx.group.findUnique({
-        where: { id, visibility: 'PUBLIC' },
+        where: { id, visibility: 'PUBLIC', archivedAt: null },
         select: { id: true },
       });
       if (!group) throw new NotFoundException('Grupo público indisponível.');
@@ -242,6 +268,7 @@ export class GroupsService {
     return this.prisma.groupInvitation.findMany({
       where: {
         recipientId: userId,
+        group: { archivedAt: null },
         revokedAt: null,
         uses: 0,
         expiresAt: { gt: new Date() },
@@ -263,7 +290,7 @@ export class GroupsService {
   decideInvite(userId: string, id: string, accept: boolean) {
     return this.access.transaction(async (tx) => {
       const inv = await tx.groupInvitation.findUnique({
-        where: { id, recipientId: userId },
+        where: { id, recipientId: userId, group: { archivedAt: null } },
       });
       if (
         !inv ||

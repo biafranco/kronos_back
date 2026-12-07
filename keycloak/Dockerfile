@@ -2,7 +2,7 @@ FROM quay.io/keycloak/keycloak:26.4.0
 
 ENV KC_DB=postgres
 
-COPY --chown=keycloak:keycloak keycloak/themes/entretempo /opt/keycloak/themes/entretempo
+COPY --chown=keycloak:keycloak keycloak/themes/kronos /opt/keycloak/themes/kronos
 
 RUN /opt/keycloak/bin/kc.sh build
 

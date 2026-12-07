@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client';
+import type { FriendPageDto } from './friend-page.dto.js';
 import {
   BadRequestException,
   ConflictException,
@@ -23,35 +25,78 @@ export class FriendsService {
     private readonly access: SocialAccessService,
   ) {}
 
-  async list(userId: string) {
-    const [relations, blocked] = await Promise.all([
-      this.prisma.friendship.findMany({
-        where: {
-          OR: [{ requesterId: userId }, { recipientId: userId }],
-          status: { in: ['PENDING', 'ACCEPTED'] },
-        },
+  async list(
+    userId: string,
+    { section, after, limit = 50 }: FriendPageDto = {},
+  ) {
+    if (after && !section)
+      throw new BadRequestException('Informe a seção do cursor.');
+    const scopes = {
+      friends: {
+        OR: [{ requesterId: userId }, { recipientId: userId }],
+        status: 'ACCEPTED',
+      },
+      incoming: { recipientId: userId, status: 'PENDING' },
+      outgoing: { requesterId: userId, status: 'PENDING' },
+    } satisfies Record<string, Prisma.FriendshipWhereInput>;
+    async function relations(
+      db: Prisma.TransactionClient,
+      key: keyof typeof scopes,
+    ) {
+      if (section && section !== key) return [];
+      const where = scopes[key];
+      if (
+        after &&
+        !(await db.friendship.findFirst({
+          where: { ...where, id: after },
+          select: { id: true },
+        }))
+      ) {
+        throw new NotFoundException('Página indisponível.');
+      }
+      const rows = await db.friendship.findMany({
+        where,
         include: people,
-        orderBy: { updatedAt: 'desc' },
-      }),
-      this.prisma.userBlock.findMany({
-        where: { blockerId: userId },
-        select: { blocked: { select: publicUser } },
-      }),
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        take: limit,
+        ...(after && { cursor: { id: after }, skip: 1 }),
+      });
+      return rows.map((row) => ({
+        id: row.id,
+        person: row.requesterId === userId ? row.recipient : row.requester,
+      }));
+    }
+    const cursor = after
+      ? { blockerId_blockedId: { blockerId: userId, blockedId: after } }
+      : undefined;
+    if (
+      section === 'blocked' &&
+      cursor &&
+      !(await this.prisma.userBlock.findUnique({
+        where: cursor,
+        select: { id: true },
+      }))
+    ) {
+      throw new NotFoundException('Página indisponível.');
+    }
+    const [friends, incoming, outgoing, blocked] = await Promise.all([
+      relations(this.prisma, 'friends'),
+      relations(this.prisma, 'incoming'),
+      relations(this.prisma, 'outgoing'),
+      !section || section === 'blocked'
+        ? this.prisma.userBlock.findMany({
+            where: { blockerId: userId },
+            select: { blocked: { select: publicUser } },
+            orderBy: [{ createdAt: 'desc' }, { blockedId: 'desc' }],
+            take: limit,
+            ...(cursor && { cursor, skip: 1 }),
+          })
+        : [],
     ]);
-    const relation = (row: (typeof relations)[number]) => ({
-      id: row.id,
-      person: row.requesterId === userId ? row.recipient : row.requester,
-    });
     return {
-      friends: relations
-        .filter((row) => row.status === 'ACCEPTED')
-        .map(relation),
-      incoming: relations
-        .filter((row) => row.status === 'PENDING' && row.recipientId === userId)
-        .map(relation),
-      outgoing: relations
-        .filter((row) => row.status === 'PENDING' && row.requesterId === userId)
-        .map(relation),
+      friends,
+      incoming,
+      outgoing,
       blocked: blocked.map((row) => row.blocked),
     };
   }
@@ -61,6 +106,10 @@ export class FriendsService {
       where: {
         id: { not: userId },
         email: { equals: query.trim(), mode: 'insensitive' },
+        OR: [
+          { preferences: null },
+          { preferences: { discoverableByEmail: true } },
+        ],
         blocks: { none: { blockedId: userId } },
         blockedBy: { none: { blockerId: userId } },
       },

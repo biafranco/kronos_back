@@ -6,10 +6,8 @@ import {
   Delete,
   Body,
   Param,
-  UseGuards,
 } from '@nestjs/common';
 
-import { JwtGuard } from '../auth/guards/jwt/jwt.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
@@ -22,7 +20,6 @@ import {
 } from './dtos/category.dto.js';
 
 @Controller('categories')
-@UseGuards(JwtGuard)
 export class CategoriesController {
   constructor(
     private readonly categoriesService: CategoriesService,

@@ -167,17 +167,31 @@ export class WhatsAppLinkService {
     return messages.reverse();
   }
 
-  async redeem(phone: string, hash: string, sentAt: number) {
+  async redeem(
+    phone: string,
+    hash: string,
+    sentAt: number,
+    checkpoint?: (
+      tx: Prisma.TransactionClient,
+      account: { id: string; conversationId: string } | null,
+    ) => Promise<void>,
+  ) {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const now = new Date();
+        const finish = async (
+          account: { id: string; conversationId: string } | null,
+        ) => {
+          await checkpoint?.(tx, account);
+          return account;
+        };
         if (
           await tx.whatsAppAccount.findUnique({
             where: { phone },
             select: { id: true },
           })
         )
-          return null;
+          return finish(null);
         const eligible = {
           active: false,
           linkPhone: phone,
@@ -195,14 +209,14 @@ export class WhatsAppLinkService {
             where: { ...eligible, linkCodeHash: { not: hash } },
             data: { linkAttempts: { increment: 1 } },
           });
-          return null;
+          return finish(null);
         }
         const [account] = candidates;
         const linked = await tx.whatsAppAccount.updateMany({
           where: { ...eligible, id: account.id, linkCodeHash: hash },
           data: { ...emptyChallenge, phone, active: true, verifiedAt: now },
         });
-        if (!linked.count) return null;
+        if (!linked.count) return finish(null);
         const conversation = await tx.aIConversation.create({
           data: {
             userId: account.userId,
@@ -214,12 +228,13 @@ export class WhatsAppLinkService {
           where: { id: account.id },
           data: { conversationId: conversation.id },
         });
-        return { id: account.id, conversationId: conversation.id };
+        return finish({ id: account.id, conversationId: conversation.id });
       });
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
+        error.code === 'P2002' &&
+        !checkpoint
       )
         return null;
       throw error;

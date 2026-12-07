@@ -9,6 +9,12 @@ import { Origin, Prisma } from '@prisma/client';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
 import type { Activity } from '../explicit-creation.js';
+import type { CalendarChange } from '../../calendar/calendar.utils.js';
+import {
+  agendaWindow,
+  civilDaysForInterval,
+  readInstant,
+} from '../../shared/utils/agenda-time.js';
 import { CalendarService } from '../../calendar/calendar.service.js';
 import { EventsService } from '../../events/events.service.js';
 import { GoalsService } from '../../goals/goals.service.js';
@@ -21,15 +27,9 @@ const scheduleEvidence = z.object({
   originalPeriod: z.object({
     startsAt: z.iso.datetime(),
     endsAt: z.iso.datetime(),
+    revision: z.number().int().nonnegative().optional(),
   }),
 });
-
-type CalendarChange = {
-  from: string;
-  to: string;
-  itemId?: string;
-  habitId?: string;
-};
 
 @Injectable()
 export class AIActionService {
@@ -62,10 +62,10 @@ export class AIActionService {
       null,
       origin,
     );
-    return this.calendarWarnings(
-      tx,
+    return this.calendar.warnings(
       keycloakId,
       changes,
+      tx,
       user.preferences?.dailyAvailabilityMinutes ?? null,
     );
   }
@@ -155,10 +155,10 @@ export class AIActionService {
                   ? Origin.WHATSAPP
                   : Origin.MANUAL,
               );
-              warnings = await this.calendarWarnings(
-                tx,
+              warnings = await this.calendar.warnings(
                 keycloakId,
                 changes,
+                tx,
                 user.preferences.dailyAvailabilityMinutes,
               );
             }
@@ -289,28 +289,25 @@ export class AIActionService {
         const event = await tx.event.findUnique({ where: { id, userId } });
         if (!event) throw new NotFoundException('Evento não encontrado.');
         this.verifyOriginalPeriod(event, evidence);
-        await this.events.update(keycloakId, id, dto, tx);
+        await this.events.update(
+          keycloakId,
+          id,
+          { ...dto, revision: event.revision },
+          tx,
+        );
       } else {
-        const entry = await tx.calendarEntry.findFirst({
-          where: {
-            id,
-            userId,
-            OR: [
-              {
-                task: {
-                  userId,
-                  archivedAt: null,
-                  status: { in: ['PENDING', 'IN_PROGRESS'] },
-                },
-              },
-              { habit: { userId, archivedAt: null } },
-              { goal: { userId, archivedAt: null, completedAt: null } },
-            ],
-          },
+        const entry = await tx.calendarEntry.findUnique({
+          where: { id, userId },
         });
-        if (!entry) throw new NotFoundException('Bloco ativo não encontrado.');
+        if (!entry) throw new NotFoundException('Bloco não encontrado.');
         this.verifyOriginalPeriod(entry, evidence);
-        await this.calendar.updateEntry(keycloakId, id, dto, tx);
+        await this.calendar.updateEntry(
+          keycloakId,
+          id,
+          { ...dto, revision: entry.revision },
+          tx,
+          true,
+        );
       }
       return [{ ...range, itemId: `${kind}:${id}` }];
     }
@@ -337,28 +334,12 @@ export class AIActionService {
 
       const changes: CalendarChange[] = [];
       for (const { dto, ...range } of blocks) {
-        if (dto.taskId || dto.goalId) {
-          const activity = dto.taskId
-            ? await tx.task.findFirst({
-                where: {
-                  id: dto.taskId,
-                  userId,
-                  archivedAt: null,
-                  status: { in: ['PENDING', 'IN_PROGRESS'] },
-                },
-              })
-            : await tx.goal.findFirst({
-                where: {
-                  id: dto.goalId,
-                  userId,
-                  archivedAt: null,
-                  completedAt: null,
-                },
-              });
-          if (!activity)
-            throw new NotFoundException('Atividade ativa não encontrada.');
-        }
-        const entry = await this.calendar.createEntry(keycloakId, dto, tx);
+        const entry = await this.calendar.createEntry(
+          keycloakId,
+          dto,
+          tx,
+          origin === Origin.WHATSAPP ? Origin.WHATSAPP : Origin.AI,
+        );
         changes.push({ ...range, itemId: `entry:${entry.id}` });
       }
       return changes;
@@ -367,12 +348,13 @@ export class AIActionService {
   }
 
   private verifyOriginalPeriod(
-    current: { startsAt: Date; endsAt: Date },
+    current: { startsAt: Date; endsAt: Date; revision: number },
     evidence: Prisma.JsonValue,
   ) {
     const original = scheduleEvidence.safeParse(evidence);
     if (
       !original.success ||
+      (original.data.originalPeriod.revision ?? 0) !== current.revision ||
       Date.parse(original.data.originalPeriod.startsAt) !==
         current.startsAt.getTime() ||
       Date.parse(original.data.originalPeriod.endsAt) !==
@@ -389,66 +371,15 @@ export class AIActionService {
     zone: string,
     recordEvent = false,
   ) {
-    const start = DateTime.fromISO(dto.startsAt, { zone });
-    const end = DateTime.fromISO(dto.endsAt, { zone });
-    if (
-      !start.isValid ||
-      !end.isValid ||
-      end <= start ||
-      (!recordEvent && start < DateTime.now())
-    ) {
+    const start = readInstant(dto.startsAt);
+    const end = readInstant(dto.endsAt);
+    const range = civilDaysForInterval(start, end, zone);
+    if (!recordEvent && start.getTime() < DateTime.now().toMillis()) {
       throw new BadRequestException(
         'Selecione um período futuro com início anterior ao fim.',
       );
     }
-    let lastDay = end.minus({ milliseconds: 1 }).startOf('day');
-    if (lastDay.diff(start.startOf('day'), 'days').days > 62) {
-      throw new BadRequestException(
-        'O período da sugestão deve ter até 63 dias.',
-      );
-    }
-    return { from: start.toISODate()!, to: lastDay.toISODate()! };
-  }
-
-  private async calendarWarnings(
-    tx: Prisma.TransactionClient,
-    keycloakId: string,
-    changes: CalendarChange[],
-    availability: number | null,
-  ) {
-    if (!changes.length) return [];
-    const from = changes.map((change) => change.from).sort()[0];
-    const to = changes
-      .map((change) => change.to)
-      .sort()
-      .at(-1)!;
-    const { days } = await this.calendar.findAll(keycloakId, { from, to }, tx);
-    const warnings: string[] = [];
-    for (const day of days) {
-      const affected = day.items.filter((item) =>
-        changes.some(
-          (change) =>
-            item.id === change.itemId ||
-            (item.source === 'RECURRENCE' && item.entityId === change.habitId),
-        ),
-      );
-      if (affected.some((item) => item.conflict)) {
-        warnings.push(
-          `Há sobreposição de horários em ${day.date.split('-').reverse().join('/')}.`,
-        );
-      }
-      if (
-        affected.some((item) => item.endsAt && !item.allDay) &&
-        (day.overloaded ||
-          (availability !== null && day.scheduledMinutes > availability))
-      ) {
-        warnings.push(
-          `A agenda ultrapassa a capacidade diária em ${day.date.split('-').reverse().join('/')}.`,
-        );
-      }
-    }
-    return warnings.length > 4
-      ? [...warnings.slice(0, 4), 'Veja os demais avisos na agenda.']
-      : warnings;
+    agendaWindow(range.from, range.to, zone);
+    return range;
   }
 }

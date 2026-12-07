@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DateTime, Settings } from 'luxon';
+import { CalendarService } from '../../calendar/calendar.service.js';
 import { analyzeDay } from '../../calendar/calendar.utils.js';
 import type { CalendarItem } from '../../calendar/calendar.types.js';
 import { AIActionService } from './ai-action.service.js';
@@ -43,10 +44,10 @@ function fixture(suggestion: Record<string, unknown> | null) {
   };
   const tasks = { update: vi.fn(), createSubtask: vi.fn(), create: vi.fn() };
   const events = { create: vi.fn().mockResolvedValue({ id: 'created' }) };
-  const calendar = {
+  const calendar = Object.assign(new CalendarService(prisma as never), {
     createEntry: vi.fn().mockResolvedValue({ id: 'created' }),
     findAll: vi.fn(),
-  };
+  });
 
   const service = new AIActionService(
     prisma as never,
@@ -69,6 +70,8 @@ function item(id: string, startsAt: string, endsAt: string): CalendarItem {
     title: id,
     description: null,
     type: 'task',
+    origin: 'MANUAL',
+    revision: 0,
     source: 'ENTRY',
     allDay: false,
     completed: false,
@@ -305,7 +308,12 @@ describe('AIActionService', () => {
       expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
         isolationLevel: 'Serializable',
       });
-      expect(calendar.createEntry).toHaveBeenCalledWith('subject', block, tx);
+      expect(calendar.createEntry).toHaveBeenCalledWith(
+        'subject',
+        block,
+        tx,
+        'AI',
+      );
       expect(calendar.findAll).toHaveBeenCalledWith(
         'subject',
         { from: '2030-01-02', to: '2030-01-02' },

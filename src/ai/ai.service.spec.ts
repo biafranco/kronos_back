@@ -1,3 +1,4 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ConflictException } from '@nestjs/common';
 import { AIService } from './ai.service.js';
@@ -69,7 +70,10 @@ function fixture() {
     }),
   };
   const llm = { generate: vi.fn() };
-  const quota = { consume: vi.fn() };
+  const quota = {
+    consume: vi.fn(),
+    withConversationLease: (_id: string, run: () => Promise<unknown>) => run(),
+  };
   const actions = {
     createExplicit: vi
       .fn()
@@ -169,3 +173,29 @@ describe('AIService.sendMessage', () => {
     expect(actions.createExplicit).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  ['resposta inválida', () => Promise.resolve('not-json'), 502],
+  [
+    'Router indisponível',
+    () => Promise.reject(new ServiceUnavailableException()),
+    503,
+  ],
+] as const)(
+  'preserva conversa e atividades após %s',
+  async (_scenario, provider, status) => {
+    const { service, actions, llm, rows } = fixture();
+    llm.generate.mockImplementation(provider);
+    await expect(
+      service.sendMessage(
+        'subject',
+        'conversation',
+        'Sugira algo',
+        false,
+        'failed',
+      ),
+    ).rejects.toMatchObject({ status });
+    expect(rows.size).toBe(0);
+    expect(actions.createExplicit).not.toHaveBeenCalled();
+  },
+);

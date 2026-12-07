@@ -3,17 +3,14 @@ import {
   Get,
   Patch,
   Body,
-  UseGuards,
 } from '@nestjs/common';
 
 import { UsersService } from './users.service.js';
-import { JwtGuard } from '../auth/guards/jwt/jwt.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
 import { UpdateUserPreferencesDto } from './dtos/update-user-preferences.dto.js';
 
 @Controller('users')
-@UseGuards(JwtGuard)
 export class UsersController {
   constructor(
     private readonly usersService: UsersService,

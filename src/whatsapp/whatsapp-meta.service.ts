@@ -75,6 +75,12 @@ function matches(left: string, right: string) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+export class WhatsAppSendFailure extends ServiceUnavailableException {
+  constructor(readonly disposition: 'retry' | 'permanent' | 'unknown') {
+    super('Falha ao enviar resposta pelo WhatsApp.');
+  }
+}
+
 @Injectable()
 export class WhatsAppMetaService {
   private readonly logger = new Logger(WhatsAppMetaService.name);
@@ -412,9 +418,7 @@ export class WhatsAppMetaService {
         result: 'failed',
         reason: 'allowance_lookup',
       });
-      throw new ServiceUnavailableException(
-        'Falha ao consultar o limite de envios.',
-      );
+      throw new WhatsAppSendFailure('retry');
     });
     if (!reserved || !validWindow(sentAt)) {
       this.logger.warn({
@@ -485,9 +489,7 @@ export class WhatsAppMetaService {
             ? 'timeout'
             : 'network',
       });
-      throw new ServiceUnavailableException(
-        'Falha ao enviar resposta pelo WhatsApp.',
-      );
+      throw new WhatsAppSendFailure('unknown');
     });
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok) {
@@ -508,8 +510,12 @@ export class WhatsAppMetaService {
           subcode: parsed.data.error.error_subcode,
         }),
       });
-      throw new ServiceUnavailableException(
-        'Falha ao enviar resposta pelo WhatsApp.',
+      throw new WhatsAppSendFailure(
+        response.status === 429
+          ? 'retry'
+          : response.status >= 500
+            ? 'unknown'
+            : 'permanent',
       );
     }
     const result = z
@@ -523,7 +529,7 @@ export class WhatsAppMetaService {
         result: 'invalid_response',
         status: response.status,
       });
-      throw new ServiceUnavailableException('Resposta inválida da Meta.');
+      throw new WhatsAppSendFailure('unknown');
     }
     this.logger.log({
       event: 'graph_send',

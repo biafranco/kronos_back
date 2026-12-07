@@ -1,7 +1,7 @@
 # Kronos — Backend
 
-[![CI](https://github.com/biafranco/kronos_back/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/biafranco/kronos_back/actions/workflows/ci.yml)
-[![Coverage](https://codecov.io/gh/biafranco/kronos_back/branch/main/graph/badge.svg)](https://codecov.io/gh/biafranco/kronos_back)
+[![CI](https://github.com/biafranco/kronos_back/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/biafranco/kronos_back/actions/workflows/ci.yml)
+[![Coverage](https://codecov.io/gh/biafranco/kronos_back/branch/master/graph/badge.svg)](https://codecov.io/gh/biafranco/kronos_back)
 [![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=biafranco_kronos_back&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=biafranco_kronos_back)
 
 API do Kronos, construída com NestJS, Fastify, TypeScript, Prisma e PostgreSQL. Módulos de tarefas, agenda, hábitos, metas, IA (Free-LLM Router), Keycloak e WhatsApp Cloud API oficial em modo de teste.
@@ -36,11 +36,11 @@ Os testes HTTP substituem PostgreSQL, Keycloak, provedores de IA e Meta por doub
 
 ## CI/CD e release
 
-GitHub Actions executa instalação congelada, validação/geração Prisma, lint, typecheck, testes unitários e HTTP, cobertura LCOV, Codecov, SonarCloud e build. O Render está configurado com `autoDeployTrigger: off`; o deploy hook é chamado somente pelo job de produção após CI na branch `main`, usando o SHA aprovado e ambiente GitHub protegido. Configure reviewers no ambiente `production`.
+GitHub Actions verifica pushes e PRs para `master` com instalação congelada, Prisma, lint, tipagem, testes unitários e HTTP, LCOV e build. Codecov e SonarCloud usam secrets em execuções confiáveis. PRs externos e do Dependabot exercitam os checks locais; toda promoção executa as verificações completas e aguarda o Quality Gate. A cobertura deve progredir por domínio e código novo.
 
-Migrations de produção não rodam junto ao deploy. O workflow manual **Apply reviewed production migrations** exige execução em `main`, a confirmação `APPLY` e aprovação do ambiente `production-migrations`; revise SQL e backup conforme o procedimento operacional antes de acioná-lo. Nenhuma migration foi executada por estes workflows durante a preparação.
+Mantenha `autoDeployTrigger: off` no Render. No GitHub, configure o ambiente `production` com reviewers e restrição a `master`, a variável `RENDER_SERVICE_ID` e o secret `RENDER_API_KEY`. Mantenha credenciais de produção indisponíveis até configurar a aprovação. Se o plano ou a visibilidade impedir reviewers, deixe a promoção desabilitada até existir aprovação equivalente. Dispare manualmente em `master` com o SHA revisado. Após CI e aprovação, o job aguarda o deploy Render ficar live e confere o commit retornado. Render usa o Node versionado e Corepack para selecionar o pnpm do manifesto. Configure `CORS_ORIGIN` com origens exatas. `/api` permanece um check de liveness HTTP.
 
-O serviço `/api` é o health check Render. Configure `CORS_ORIGIN` como lista separada por vírgulas com origens exatas, incluindo o domínio de produção do frontend. Mantenha o auto deploy do Render desligado para evitar deploy duplicado.
+O workflow de migrations é manual, separado, usa `master`, entrada `APPLY` e ambiente protegido `production-migrations`. Deploy e migration compartilham o grupo de concorrência no GitHub. Confira o estado do Render antes de iniciar uma migration, especialmente após timeout, jobs cancelados ou intervenção no painel. Compare schema e histórico do alvo, revise SQL, valide backup e execute somente após aprovação. Para rollback aprovado, selecione o último SHA conhecido que ainda seja compatível com o schema e confirme o resultado no Render. Reversão de aplicação e de banco têm riscos e procedimentos distintos.
 
 Versão SemVer inicial do pacote: `0.1.0`. Atualize o `version` e publique uma tag `vX.Y.Z` em um processo de release aprovado.
 
@@ -228,3 +228,37 @@ O frontend mostra a entrada Kronos após `check-sso`; **Entrar** inicia o login 
 Depois do primeiro login, `AuthProvider` chama `GET /users/me`. `UsersService.syncUser` cria a linha da aplicação por `keycloakId` único com `upsert`; chamadas seguintes atualizam a mesma conta, sem duplicação. O frontend lê `onboardedAt` e abre o onboarding quando ainda não concluído. Email ou username em conflito com outra conta é recusado pela restrição única existente, sem associar contas automaticamente.
 
 Logout usa o endpoint OIDC do Keycloak. A renovação do token continua passando por `keycloak-js`; em expiração/erro de renovação, o frontend retorna ao login. Confirme logout, expiração e callback no realm de desenvolvimento após ativar a configuração acima. Nenhuma configuração remota de realm foi alterada durante a implementação.
+
+### Integração com PostgreSQL descartável
+
+Com Docker em execução e dependências instaladas, rode `pnpm test:integration` no backend. Para cobertura, use `pnpm test:integration --coverage`. Os relatórios da integração ficam em `coverage/integration`, separados dos unitários. Para uma suíte específica, passe o nome após `test:integration`, por exemplo `pnpm test:integration focus.integration`.
+
+O runner cria um contêiner PostgreSQL 16 efêmero, sem volume persistente, com porta aleatória publicada em loopback, banco e credencial sintéticos por execução. Ele constrói a URL a partir do contêiner que acabou de iniciar, aplica as migrations versionadas e encerra o contêiner ao terminar. A suíte recusa URLs que não correspondam a esse formato e confere o banco conectado. Cada teste usa contas próprias e remove somente suas fixtures. No GitHub Actions, o mesmo comando pode rodar após a instalação congelada em um runner Linux com Docker, sem secrets ou serviços remotos.
+
+### Pré-verificação do índice de sessões ativas
+
+A migration `20261206010000_unique_active_focus_session` cria um índice único parcial por usuário para sessões `RUNNING` e `PAUSED`. A unicidade pertence ao SQL da migration na versão Prisma usada neste projeto. Um índice único simples no schema restringiria também sessões encerradas.
+
+Antes de uma aplicação remota autorizada, verifique o destino, o histórico e o SQL. Execute a consulta somente leitura abaixo no destino aprovado. Se retornar linhas, interrompa a aplicação e revise cada caso com a responsável pelo produto. A migration não atualiza nem remove sessões. A criação do índice também falha se houver duplicatas no momento da execução.
+
+```sql
+SELECT "userId", COUNT(*) AS "activeCount"
+FROM "FocusSession"
+WHERE "status" IN ('RUNNING', 'PAUSED')
+GROUP BY "userId"
+HAVING COUNT(*) > 1;
+```
+
+
+### OIDC isolado com Chromium
+
+O realm sanitizado está em `keycloak/realm/kronos.template.json`. Edite origens, redirects exatos e prazo somente em uma cópia preparada. Configure um segredo de cliente confidencial fora do Git. A audiência da API é `kronos-api`. Configure `KEYCLOAK_AUTHORIZED_CLIENTS=kronos-web-bff`, incluindo o futuro cliente Android somente quando aprovado. O realm de teste usa o tema Kronos, pt-BR, cadastro aberto, proteção contra tentativas repetidas e recuperação desabilitada até configurar SMTP real.
+
+Com os dois repositórios lado a lado e dependências congeladas, prepare o Chromium com `pnpm exec playwright install chromium --only-shell` no frontend. No backend, rode `pnpm test:integration --oidc`. O runner usa Keycloak efêmero, PostgreSQL descartável e duas contas sintéticas criadas pelo fluxo de cadastro. A imagem de teste é fixada no runner. Use somente um daemon Docker local. No CI, `pnpm test:integration` é bloqueante; o navegador multi-repositório exige checkouts coordenados e permanece uma verificação reproduzível local.
+
+O BFF usa um role PostgreSQL restrito a `WebSession` e `WebAuthLimit`. Em produção, passe URL pooled com TLS. As janelas de abuso por identidade da API usam a tabela de contadores existente com prefixo distinto. IA e WhatsApp mantêm seus limites de domínio.
+
+
+### CI de OIDC isolado
+
+O workflow manual oidc-isolated.yml recebe o SHA completo do frontend, instala ambos os lockfiles, prepara Chromium e executa a mesma suíte local com Keycloak e PostgreSQL descartáveis. Em caso de repositório frontend privado, configure OIDC_FRONTEND_READ_TOKEN com leitura apenas daquele repositório. O job permanece independente da promoção e usa credenciais descartáveis. Para reproduzir localmente, instale ambas as aplicações e o Chromium, e execute pnpm test:integration --oidc no backend. KRONOS_TEST_FRONTEND permite indicar outro checkout local.

@@ -7,10 +7,10 @@ import {
   Delete,
   Param,
   Body,
-  UseGuards,
+  Query,
 } from '@nestjs/common';
 
-import { JwtGuard } from '../auth/guards/jwt/jwt.guard.js';
+import { ArchivedPageDto } from '../shared/dtos/archived-page.dto.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
@@ -24,15 +24,16 @@ import {
 } from './dtos/habit.dto.js';
 
 @Controller('habits')
-@UseGuards(JwtGuard)
 export class HabitsController {
   constructor(
     private readonly habitsService: HabitsService,
   ) {}
 
   @Get()
-  findAll(@CurrentUser() user: AuthenticatedUser) {
-    return this.habitsService.findAll(user.sub);
+  findAll(@CurrentUser() user: AuthenticatedUser, @Query() query: ArchivedPageDto) {
+    return query.history === 'archived'
+      ? this.habitsService.findArchived(user.sub, query)
+      : this.habitsService.findAll(user.sub);
   }
 
   @Get(':id')

@@ -7,9 +7,9 @@ services:
     branch: master
     autoDeployTrigger: 'off'
     buildCommand: >-
-      pnpm install --frozen-lockfile --prod=false &&
-      DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build pnpm build
-    startCommand: pnpm start:prod
+      corepack pnpm install --frozen-lockfile --prod=false &&
+      DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build corepack pnpm build
+    startCommand: node dist/main
     healthCheckPath: /api
     envVars:
       - key: NODE_VERSION
@@ -19,6 +19,8 @@ services:
       - key: KEYCLOAK_ISSUER
         sync: false
       - key: KEYCLOAK_CLIENT_ID
+        sync: false
+      - key: KEYCLOAK_AUTHORIZED_CLIENTS
         sync: false
       - key: CORS_ORIGIN
         sync: false

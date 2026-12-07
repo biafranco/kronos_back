@@ -33,10 +33,11 @@ function incoming(
   return { id, phone, text, button, sentAt: Date.now() };
 }
 function fixture(linked: boolean, overrides: Record<string, string> = {}) {
-  const rows = new Map<
-    string,
-    { providerId: string; status: string; payload: unknown }
-  >();
+  type FakeRow = {
+    providerId: string; status: string; payload: unknown; response?: unknown;
+    attempts: number; replyIndex: number; sendAttempts: number; availableAt: Date;
+  };
+  const rows = new Map<string, FakeRow>();
   const account = {
     id: accountId,
     phone,
@@ -45,6 +46,7 @@ function fixture(linked: boolean, overrides: Record<string, string> = {}) {
     user: { keycloakId: 'subject', timezone: 'America/Sao_Paulo' },
   };
   const prisma = {
+    $transaction: (run: (tx: unknown) => Promise<unknown>) => run(prisma),
     whatsAppAccount: {
       findMany: vi.fn(async () => (linked ? [account] : [])),
       findFirst: vi.fn(async () => (linked ? account : null)),
@@ -59,7 +61,7 @@ function fixture(linked: boolean, overrides: Record<string, string> = {}) {
           let count = 0;
           for (const row of data) {
             if (!rows.has(row.providerId)) {
-              rows.set(row.providerId, { ...row, status: 'PENDING' });
+              rows.set(row.providerId, { ...row, status: 'PENDING', attempts: 0, replyIndex: 0, sendAttempts: 0, availableAt: new Date() });
               count++;
             }
           }
@@ -68,11 +70,14 @@ function fixture(linked: boolean, overrides: Record<string, string> = {}) {
       ),
       findFirst: vi.fn(
         async () =>
-          [...rows.values()].find((row) => row.status === 'PENDING') ?? null,
+          [...rows.values()].find(row => ['PENDING', 'READY'].includes(row.status) && row.availableAt <= new Date()) ?? null,
       ),
       updateMany: vi.fn(async ({ where, data }) => {
         const row = rows.get(where.providerId);
         if (row?.status !== where.status || !row) return { count: 0 };
+        for (const key of ['attempts', 'sendAttempts', 'replyIndex'] as const) {
+          if (data[key] && typeof data[key] === 'object') data[key] = row[key] + data[key].increment;
+        }
         Object.assign(row, data);
         return { count: 1 };
       }),
@@ -86,7 +91,11 @@ function fixture(linked: boolean, overrides: Record<string, string> = {}) {
     } as never,
   );
   const send = vi.spyOn(meta, 'send').mockResolvedValue('reply');
-  const link = { redeem: vi.fn().mockResolvedValue(null) };
+  const link = { redeem: vi.fn(async (_phone: string, _hash: string, _sentAt: number,
+    checkpoint?: (tx: unknown, account: null) => Promise<void>) => {
+      await checkpoint?.(prisma, null);
+      return null;
+    }) };
   const ai = { sendMessage: vi.fn() };
   const actions = {
     resolve: vi.fn().mockResolvedValue({ status: 'ACCEPTED' }),
@@ -346,6 +355,7 @@ describe('WhatsApp webhook and processing', () => {
       phone,
       meta.linkHash(phone, '12345678'),
       expect.any(Number),
+      expect.any(Function),
     );
     expect(send).toHaveBeenCalledExactlyOnceWith(
       legacy,

@@ -33,75 +33,62 @@ export class UsersService {
       [given_name, family_name].filter(Boolean).join(' ') ||
       preferred_username;
 
-    try {
-      return await this.prisma.user.upsert({
-        where: {
-          keycloakId: sub,
-        },
-        update: {
-          email,
-          username: preferred_username,
-          name: fullName,
-        },
-        create: {
-          keycloakId: sub,
-          email,
-          username: preferred_username,
-          name: fullName,
-          preferences: {
-            create: {},
-          },
-        },
-        include: {
-          preferences: true,
-        },
+    const sync = () => this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.upsert({
+        where: { keycloakId: sub },
+        update: { email, username: preferred_username, name: fullName },
+        create: { keycloakId: sub, email, username: preferred_username, name: fullName },
       });
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        throw new ConflictException(
-          'Email or username already registered',
-        );
-      }
+      const preferences = await tx.userPreferences.upsert({
+        where: { userId: user.id },
+        update: {},
+        create: { userId: user.id },
+      });
+      return {
+        id: user.id, username: user.username, name: user.name, email: user.email,
+        timezone: user.timezone, avatarUrl: user.avatarUrl, onboardedAt: user.onboardedAt,
+        preferences,
+      };
+    });
+    const isUniqueConflict = (error: unknown) =>
+      error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 
-      throw error;
+    try {
+      return await sync();
+    } catch (error) {
+      if (!isUniqueConflict(error)) throw error;
+      const sameIdentity = await this.prisma.user.findUnique({ where: { keycloakId: sub }, select: { id: true } });
+      if (sameIdentity) {
+        // Another tab may have committed the initial identity while this transaction was waiting.
+        try {
+          return await sync();
+        } catch (retryError) {
+          if (!isUniqueConflict(retryError)) throw retryError;
+        }
+      }
+      throw new ConflictException('Email or username already registered');
     }
   }
 
   async updatePreferences(
-  authUser: AuthenticatedUser,
-  dto: UpdateUserPreferencesDto,
-) {
-  const user = await this.prisma.user.findUnique({
-    where: {
-      keycloakId: authUser.sub,
-    },
-    select: {
-      id: true,
-    },
-  });
+    authUser: AuthenticatedUser,
+    dto: UpdateUserPreferencesDto,
+  ) {
+    const user = await this.prisma.user.findUnique({
+      where: { keycloakId: authUser.sub },
+      select: { id: true },
+    });
+    if (!user) throw new UnauthorizedException('User not found');
 
-  if (!user) {
-    throw new UnauthorizedException(
-      'User not found',
-    );
-  }
-
-  return this.prisma.userPreferences.upsert({
-    where: {
-      userId: user.id,
-    },
-    update: {
-      dailyWorkloadLimitMinutes:
-        dto.dailyWorkloadLimitMinutes,
-    },
-    create: {
-      userId: user.id,
-      dailyWorkloadLimitMinutes:
-        dto.dailyWorkloadLimitMinutes,
-    },
-  });
+    const { dailyWorkloadLimitMinutes, discoverableByEmail } = dto;
+    const preferences = {
+      ...(dailyWorkloadLimitMinutes !== undefined && { dailyWorkloadLimitMinutes }),
+      ...(discoverableByEmail !== undefined && { discoverableByEmail }),
+    };
+    return this.prisma.userPreferences.upsert({
+      where: { userId: user.id },
+      update: preferences,
+      create: { userId: user.id, ...preferences },
+    });
   }
 }

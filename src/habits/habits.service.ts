@@ -1,3 +1,5 @@
+import type { ArchivedPageDto } from '../shared/dtos/archived-page.dto.js';
+import { lockActivityOwner } from '../shared/utils/lock-activity-owner.js';
 import { Origin, type Prisma } from '@prisma/client';
 import {
   Injectable,
@@ -61,8 +63,9 @@ export class HabitsService {
   private async getHabit(
     userId: string,
     id: string,
+    db: Prisma.TransactionClient = this.prisma,
   ) {
-    const habit = await this.prisma.habit.findFirst({
+    const habit = await db.habit.findFirst({
       where: {
         id,
         userId,
@@ -131,6 +134,32 @@ export class HabitsService {
     return habits.map((habit) => ({
       ...habit,
       stats: calculateHabitStats(habit, today),
+    }));
+  }
+
+  async findArchived(keycloakId: string, { q, after, limit = 25 }: ArchivedPageDto) {
+    const userId = (await this.getUser(keycloakId)).id;
+    const search = q?.trim();
+    const where: Prisma.HabitWhereInput = {
+      userId,
+      archivedAt: { not: null },
+      ...(search && { OR: [
+        { name: { contains: search, mode: 'insensitive' } },
+        { description: { contains: search, mode: 'insensitive' } },
+      ] }),
+    };
+    if (after && !await this.prisma.habit.findFirst({
+      where: { ...where, id: after }, select: { id: true },
+    })) throw new NotFoundException('Página indisponível.');
+    const rows = await this.prisma.habit.findMany({
+      where,
+      select: { id: true, name: true, description: true, archivedAt: true },
+      orderBy: [{ archivedAt: 'desc' }, { id: 'desc' }],
+      ...(after && { cursor: { id: after }, skip: 1 }),
+      take: limit,
+    });
+    return rows.map((row) => ({
+      id: row.id, title: row.name, description: row.description, archivedAt: row.archivedAt,
     }));
   }
 
@@ -275,8 +304,6 @@ export class HabitsService {
     dto: UpsertHabitLogDto,
   ) {
     const user = await this.getUser(keycloakId);
-    const habit = await this.getHabit(user.id, id);
-
     const logDate = parseDate(date);
     const today = todayInTimezone(user.timezone);
 
@@ -286,13 +313,12 @@ export class HabitsService {
       );
     }
 
-    if (!isScheduled(habit, logDate)) {
-      throw new BadRequestException(
-        'Habit is not scheduled for this date',
-      );
-    }
-
     await this.prisma.$transaction(async (tx) => {
+      await lockActivityOwner(tx, user.id);
+      const habit = await this.getHabit(user.id, id, tx);
+      if (!isScheduled(habit, logDate)) {
+        throw new BadRequestException('Habit is not scheduled for this date');
+      }
       const existing = await tx.habitLog.findUnique({
         where: {
           habitId_date: {
@@ -301,6 +327,10 @@ export class HabitsService {
           },
         },
       });
+
+      if (existing?.amount === dto.amount && Boolean(existing.completedAt) === (dto.amount >= habit.targetAmount)) {
+        return;
+      }
 
       const completedAt =
         dto.amount >= habit.targetAmount
@@ -349,24 +379,17 @@ export class HabitsService {
     return this.findOne(keycloakId, id);
   }
 
-  async remove(
-    keycloakId: string,
-    id: string,
-  ) {
-    const user = await this.getUser(keycloakId);
-
-    await this.getHabit(user.id, id);
-
-    await this.prisma.habit.update({
-      where: {
-        id,
-        userId: user.id,
-      },
-      data: {
-        archivedAt: new Date(),
-      },
+  async remove(keycloakId: string, id: string) {
+    const { id: userId } = await this.getUser(keycloakId);
+    return this.prisma.$transaction(async tx => {
+      await lockActivityOwner(tx, userId);
+      await this.getHabit(userId, id, tx);
+      await tx.habit.update({
+        where: { id, userId, archivedAt: null },
+        data: { archivedAt: new Date() },
+      });
+      return { success: true };
     });
-
-    return { success: true };
   }
+
 }

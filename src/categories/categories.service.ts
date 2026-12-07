@@ -7,10 +7,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 
-import {
-  CreateCategoryDto,
-  UpdateCategoryDto,
-} from './dtos/category.dto.js';
+import { CreateCategoryDto, UpdateCategoryDto } from './dtos/category.dto.js';
 
 @Injectable()
 export class CategoriesService {
@@ -38,16 +35,15 @@ export class CategoriesService {
     });
   }
 
-  async create(
-    keycloakId: string,
-    dto: CreateCategoryDto,
-  ) {
+  async create(keycloakId: string, dto: CreateCategoryDto) {
     const userId = await this.getUserId(keycloakId);
 
     try {
       return await this.prisma.category.create({
         data: {
-          ...dto,
+          name: dto.name,
+          color: dto.color,
+          icon: dto.icon,
           userId,
         },
       });
@@ -56,11 +52,7 @@ export class CategoriesService {
     }
   }
 
-  async update(
-    keycloakId: string,
-    id: string,
-    dto: UpdateCategoryDto,
-  ) {
+  async update(keycloakId: string, id: string, dto: UpdateCategoryDto) {
     const userId = await this.getUserId(keycloakId);
 
     try {
@@ -88,19 +80,13 @@ export class CategoriesService {
   }
 
   private handleError(error: unknown): never {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError
-    ) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
       if (error.code === 'P2002') {
-        throw new ConflictException(
-          'Category already exists',
-        );
+        throw new ConflictException('Category already exists');
       }
 
       if (error.code === 'P2025') {
-        throw new NotFoundException(
-          'Category not found',
-        );
+        throw new NotFoundException('Category not found');
       }
     }
 

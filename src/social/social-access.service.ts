@@ -33,7 +33,11 @@ export class SocialAccessService {
 
   async member(db: Prisma.TransactionClient, userId: string, groupId: string) {
     const member = await db.groupMember.findUnique({
-      where: { groupId_userId: { groupId, userId }, leftAt: null },
+      where: {
+        groupId_userId: { groupId, userId },
+        leftAt: null,
+        group: { archivedAt: null },
+      },
     });
     if (!member) throw new NotFoundException('Grupo indisponível.');
     return member;

@@ -1,3 +1,4 @@
+import { PublicRoute } from '../auth/decorators/public-route.js';
 import {
   Body,
   Controller,
@@ -10,13 +11,11 @@ import {
   Post,
   Query,
   Req,
-  UseGuards,
   type RawBodyRequest,
 } from '@nestjs/common';
 import { IsString, MaxLength } from 'class-validator';
 import type { FastifyRequest } from 'fastify';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
-import { JwtGuard } from '../auth/guards/jwt/jwt.guard.js';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
 import { WhatsAppLinkService } from './whatsapp-link.service.js';
 import { WhatsAppMetaService } from './whatsapp-meta.service.js';
@@ -37,6 +36,7 @@ export class WhatsAppController {
     private readonly link: WhatsAppLinkService,
   ) {}
 
+  @PublicRoute()
   @Get('webhook')
   @Header('Content-Type', 'text/plain')
   verify(
@@ -47,6 +47,7 @@ export class WhatsAppController {
     return this.meta.challenge(mode, token, challenge);
   }
 
+  @PublicRoute()
   @Post('webhook')
   @HttpCode(200)
   async receive(
@@ -66,26 +67,22 @@ export class WhatsAppController {
 
   @Get('connection')
   @Header('Cache-Control', 'no-store')
-  @UseGuards(JwtGuard)
   connection(@CurrentUser() user: AuthenticatedUser) {
     return this.link.status(user.sub);
   }
 
   @Post('connection/code')
-  @UseGuards(JwtGuard)
   @Header('Cache-Control', 'no-store')
   generate(@CurrentUser() user: AuthenticatedUser, @Body() body: LinkPhoneDto) {
     return this.link.generate(user.sub, body.phone);
   }
 
   @Delete('connection')
-  @UseGuards(JwtGuard)
   unlink(@CurrentUser() user: AuthenticatedUser) {
     return this.link.unlink(user.sub);
   }
 
   @Get('history')
-  @UseGuards(JwtGuard)
   @Header('Cache-Control', 'no-store')
   history(@CurrentUser() user: AuthenticatedUser) {
     return this.link.history(user.sub);

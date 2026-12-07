@@ -16,6 +16,7 @@ model Group {
   imageUrl     String?
   visibility   GroupVisibility   @default(PRIVATE)
   createdAt    DateTime          @default(now())
+  archivedAt   DateTime?
   updatedAt    DateTime          @updatedAt
   creatorId    String
   creator      User              @relation("Group_creator", fields: [creatorId], references: [id], onDelete: Cascade)

@@ -1,3 +1,5 @@
+import type { TaskHistoryDto } from './dtos/task-history.dto.js';
+import { agendaOwner, readDeadline } from '../shared/utils/agenda-time.js';
 import {
   Injectable,
   NotFoundException,
@@ -5,6 +7,7 @@ import {
 
 import { Origin, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { lockActivityOwner } from '../shared/utils/lock-activity-owner.js';
 import { syncTaskCompletion } from '../shared/utils/task-milestone-sync.js';
 import {
   awardExperience,
@@ -82,16 +85,30 @@ export class TasksService {
     return task;
   }
 
-  async findAll(keycloakId: string) {
+  async findAll(keycloakId: string, { history, q, after, limit = 25 }: TaskHistoryDto = {}) {
     const userId = await this.getUserId(keycloakId);
 
+    const where: Prisma.TaskWhereInput = {
+      userId,
+      archivedAt: history === 'archived' ? { not: null } : null,
+      ...(history === 'completed' && { status: 'COMPLETED' }),
+      ...(history && q?.trim() && { OR: [
+        { title: { contains: q.trim(), mode: 'insensitive' } },
+        { description: { contains: q.trim(), mode: 'insensitive' } },
+      ] }),
+    };
+    if (history && after && !await this.prisma.task.findFirst({
+      where: { ...where, id: after }, select: { id: true },
+    })) throw new NotFoundException('Página indisponível.');
     return this.prisma.task.findMany({
-      where: {
-        userId,
-        archivedAt: null,
-      },
+      where,
       include: taskInclude,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [
+        history === 'completed' ? { completedAt: 'desc' }
+          : history === 'archived' ? { archivedAt: 'desc' } : { createdAt: 'desc' },
+        { id: 'desc' },
+      ],
+      ...(history && { take: limit, ...(after && { cursor: { id: after }, skip: 1 }) }),
     });
   }
 
@@ -107,17 +124,21 @@ export class TasksService {
     db: Prisma.TransactionClient = this.prisma,
     origin: Origin = Origin.MANUAL,
   ) {
-    const userId = await this.getUserId(keycloakId, db);
+    const { id: userId, timezone } = await agendaOwner(db, keycloakId);
 
     await this.validateCategory(userId, dto.categoryId, db);
 
     return db.task.create({
       data: {
-        ...dto,
+        title: dto.title,
+        description: dto.description,
+        priority: dto.priority,
+        estimatedMinutes: dto.estimatedMinutes,
+        categoryId: dto.categoryId,
         origin,
         userId,
         dueAt: dto.dueAt
-          ? new Date(dto.dueAt)
+          ? readDeadline(dto.dueAt, timezone)
           : null,
       },
       include: taskInclude,
@@ -130,7 +151,7 @@ export class TasksService {
     dto: UpdateTaskDto,
     db: Prisma.TransactionClient = this.prisma,
   ) {
-    const userId = await this.getUserId(keycloakId, db);
+    const { id: userId, timezone } = await agendaOwner(db, keycloakId);
 
     await this.getTask(userId, id, db);
     await this.validateCategory(userId, dto.categoryId, db);
@@ -138,12 +159,16 @@ export class TasksService {
     return db.task.update({
       where: { id, userId, archivedAt: null },
       data: {
-        ...dto,
+        title: dto.title,
+        description: dto.description,
+        priority: dto.priority,
+        estimatedMinutes: dto.estimatedMinutes,
+        categoryId: dto.categoryId,
         dueAt:
           dto.dueAt === undefined
             ? undefined
             : dto.dueAt
-              ? new Date(dto.dueAt)
+              ? readDeadline(dto.dueAt, timezone)
               : null,
       },
       include: taskInclude,
@@ -158,6 +183,7 @@ async complete(
   const userId = await this.getUserId(keycloakId);
 
   return this.prisma.$transaction(async (tx) => {
+    await lockActivityOwner(tx, userId);
     await syncTaskCompletion(
       tx,
       userId,
@@ -177,17 +203,15 @@ async complete(
 }
   async remove(keycloakId: string, id: string) {
     const userId = await this.getUserId(keycloakId);
-
-    await this.getTask(userId, id);
-
-    await this.prisma.task.update({
-      where: { id, userId, archivedAt: null },
-      data: {
-        archivedAt: new Date(),
-      },
+    return this.prisma.$transaction(async tx => {
+      await lockActivityOwner(tx, userId);
+      await this.getTask(userId, id, tx);
+      await tx.task.update({
+        where: { id, userId, archivedAt: null },
+        data: { archivedAt: new Date() },
+      });
+      return { success: true };
     });
-
-    return { success: true };
   }
 
   async createSubtask(
@@ -210,7 +234,8 @@ async complete(
 
       return tx.subtask.create({
         data: {
-          ...dto,
+          title: dto.title,
+          estimatedMinutes: dto.estimatedMinutes,
           origin,
           taskId,
           position: (last?.position ?? -1) + 1,
@@ -230,9 +255,9 @@ async complete(
   ) {
     const userId = await this.getUserId(keycloakId);
 
-    await this.getTask(userId, taskId);
-
     return this.prisma.$transaction(async (tx) => {
+      await lockActivityOwner(tx, userId);
+      await this.getTask(userId, taskId, tx);
       const subtask = await tx.subtask.findFirst({
         where: {
           id: subtaskId,
@@ -245,6 +270,10 @@ async complete(
       }
 
       const { completed, ...data } = dto;
+      if (completed !== undefined && !Object.keys(data).length && completed === Boolean(subtask.completedAt)) {
+        return subtask;
+      }
+
 
       const updated = await tx.subtask.update({
         where: {
@@ -282,26 +311,14 @@ async complete(
     });
   }
 
-  async removeSubtask(
-  keycloakId: string,
-  taskId: string,
-  subtaskId: string,
-  ) {
+  async removeSubtask(keycloakId: string, taskId: string, subtaskId: string) {
     const userId = await this.getUserId(keycloakId);
-
-    await this.getTask(userId, taskId);
-
-    const result = await this.prisma.subtask.deleteMany({
-      where: {
-        id: subtaskId,
-        taskId,
-      },
+    return this.prisma.$transaction(async tx => {
+      await lockActivityOwner(tx, userId);
+      await this.getTask(userId, taskId, tx);
+      const result = await tx.subtask.deleteMany({ where: { id: subtaskId, taskId } });
+      if (!result.count) throw new NotFoundException('Subtask not found');
+      return { success: true };
     });
-
-    if (!result.count) {
-      throw new NotFoundException('Subtask not found');
-    }
-
-    return { success: true };
   }
 }

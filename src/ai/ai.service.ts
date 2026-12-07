@@ -1,3 +1,4 @@
+import type { HistoryPageDto } from '../shared/dtos/history-page.dto.js';
 import {
   Injectable,
   NotFoundException,
@@ -31,6 +32,7 @@ import { AIContextService } from './services/ai-context.service.js';
 
 import { aiResponseSchema } from './schemas/ai-response.schema.js';
 
+import { providerContext } from './services/provider-context.js';
 import { ASSISTANT_PROMPT } from './prompts/assistant.prompt.js';
 
 @Injectable()
@@ -44,12 +46,27 @@ export class AIService {
     private readonly actions: AIActionService,
   ) {}
 
-  async listConversations(keycloakId: string) {
+  async listConversations(
+    keycloakId: string,
+    { after, limit }: HistoryPageDto = {},
+  ) {
     const user = await this.context.getUser(keycloakId);
 
+    const where = { userId: user.id, origin: Origin.MANUAL };
+    if (
+      after &&
+      !(await this.prisma.aIConversation.findFirst({
+        where: { ...where, id: after },
+        select: { id: true },
+      }))
+    ) {
+      throw new NotFoundException('Página indisponível.');
+    }
     return this.prisma.aIConversation.findMany({
-      where: { userId: user.id, origin: Origin.MANUAL },
-      orderBy: { updatedAt: 'desc' },
+      where,
+      take: limit ?? 30,
+      ...(after && { cursor: { id: after }, skip: 1 }),
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       include: {
         messages: {
           orderBy: { createdAt: 'desc' },
@@ -203,90 +220,97 @@ export class AIService {
         content: message.content,
       }));
     const explicit = parseExplicitCreation(text, user.timezone, history);
-    let suggestions: Prisma.AISuggestionUncheckedCreateWithoutMessageInput[] =
-      [];
-    let response =
-      explicit && 'clarification' in explicit ? explicit.clarification : '';
-    if (!explicit) {
-      const context = await this.context.buildContext(keycloakId);
-      const result = await this.generate(
-        context,
-        text,
-        history,
-        false,
-        whatsapp,
-      );
-      suggestions = this.prepareSuggestions(
-        context,
-        whatsapp ? result.suggestions.slice(0, 3) : result.suggestions,
-      );
-      response = result.content;
-    }
-
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        if (!(await tx.aIConversation.findFirst({ where })))
-          throw new NotFoundException('Conversation not found');
-        const userMessage = await tx.aIMessage.create({
-          data: { id: userId, conversationId, role: 'USER', content: text },
-        });
-
-        const activity =
-          explicit && 'activity' in explicit ? explicit.activity : null;
-        let content = response;
-        if (activity) {
-          const warnings = await this.actions.createExplicit(
-            tx,
-            keycloakId,
-            user,
-            activity,
-            origin,
-          );
-          content = [
-            describeCreation(activity, user.timezone),
-            ...warnings,
-          ].join('\n');
-        }
-        const assistantMessage = await tx.aIMessage.create({
-          data: {
-            id: assistantId,
-            conversationId,
-            role: 'ASSISTANT',
-            content,
-            createdAt: new Date(userMessage.createdAt.getTime() + 1),
-            suggestions: { create: suggestions },
-          },
-          include: { suggestions: true },
-        });
-
-        await tx.aIConversation.update({
-          where: { id: conversationId },
-          data: {
-            updatedAt: assistantMessage.createdAt,
-            ...(conversation.messages.length === 0 &&
-            conversation.title === 'Nova conversa'
-              ? { title: text.slice(0, 80) }
-              : {}),
-          },
-        });
-
-        return {
-          userMessage,
-          assistantMessage,
-          activityCreated: Boolean(activity),
-        };
-      });
-    } catch (error) {
-      if (
-        requestId &&
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        const committed = await replay();
-        if (committed) return committed;
+    const send = async () => {
+      const committed = await replay();
+      if (committed) return committed;
+      let suggestions: Prisma.AISuggestionUncheckedCreateWithoutMessageInput[] =
+        [];
+      let response =
+        explicit && 'clarification' in explicit ? explicit.clarification : '';
+      if (!explicit) {
+        const context = await this.context.buildContext(keycloakId);
+        const result = await this.generate(
+          context,
+          text,
+          history,
+          false,
+          whatsapp,
+        );
+        suggestions = this.prepareSuggestions(
+          context,
+          whatsapp ? result.suggestions.slice(0, 3) : result.suggestions,
+        );
+        response = result.content;
       }
-      throw error;
-    }
+
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          if (!(await tx.aIConversation.findFirst({ where })))
+            throw new NotFoundException('Conversation not found');
+          const userMessage = await tx.aIMessage.create({
+            data: { id: userId, conversationId, role: 'USER', content: text },
+          });
+
+          const activity =
+            explicit && 'activity' in explicit ? explicit.activity : null;
+          let content = response;
+          if (activity) {
+            const warnings = await this.actions.createExplicit(
+              tx,
+              keycloakId,
+              user,
+              activity,
+              origin,
+            );
+            content = [
+              describeCreation(activity, user.timezone),
+              ...warnings,
+            ].join('\n');
+          }
+          const assistantMessage = await tx.aIMessage.create({
+            data: {
+              id: assistantId,
+              conversationId,
+              role: 'ASSISTANT',
+              content,
+              createdAt: new Date(userMessage.createdAt.getTime() + 1),
+              suggestions: { create: suggestions },
+            },
+            include: { suggestions: true },
+          });
+
+          await tx.aIConversation.update({
+            where: { id: conversationId },
+            data: {
+              updatedAt: assistantMessage.createdAt,
+              ...(conversation.messages.length === 0 &&
+              conversation.title === 'Nova conversa'
+                ? { title: text.slice(0, 80) }
+                : {}),
+            },
+          });
+
+          return {
+            userMessage,
+            assistantMessage,
+            activityCreated: Boolean(activity),
+          };
+        });
+      } catch (error) {
+        if (
+          requestId &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          const committed = await replay();
+          if (committed) return committed;
+        }
+        throw error;
+      }
+    };
+    return explicit
+      ? send()
+      : this.rateLimit.withConversationLease(conversationId, send);
   }
 
   async listDashboardSuggestions(keycloakId: string) {
@@ -337,6 +361,7 @@ export class AIService {
     whatsapp = false,
   ) {
     await this.rateLimit.consume(context.userId, dashboard);
+    const external = providerContext(context.data, text, history);
     const response = await this.llm.generate([
       {
         role: 'system',
@@ -345,16 +370,7 @@ export class AIService {
 Canal WhatsApp: responda de forma curta e gere até três propostas. Mostre só datas futuras. Quando pedirem para criar, inclua o payload da ação.`
           : ASSISTANT_PROMPT,
       },
-      {
-        role: 'system',
-        content: `Dados de contexto do usuário:
-${JSON.stringify(context.data)}`,
-      },
-      ...history,
-      {
-        role: 'user',
-        content: text,
-      },
+      ...external.messages,
     ]);
 
     const normalized = response
@@ -378,7 +394,7 @@ ${JSON.stringify(context.data)}`,
       );
     }
 
-    return result.data;
+    return external.restore(result.data);
   }
 
   private prepareSuggestions(
@@ -422,7 +438,8 @@ ${JSON.stringify(context.data)}`,
       if (!parsed.success) return [];
       const action = parsed.data;
       const labels: string[] = [];
-      let originalPeriod: { startsAt: string; endsAt: string } | undefined;
+      let originalPeriod:
+        { startsAt: string; endsAt: string; revision: number } | undefined;
       if (action.taskId) {
         const name = tasks.get(action.taskId);
         if (!name) return [];
@@ -444,6 +461,7 @@ ${JSON.stringify(context.data)}`,
         originalPeriod = {
           startsAt: item.startsAt.toISOString(),
           endsAt: item.endsAt.toISOString(),
+          revision: item.revision,
         };
       }
       return [

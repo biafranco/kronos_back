@@ -1,0 +1,14 @@
+model WebSession {
+  id            String   @id
+  payload       String
+  idleUntil     DateTime @db.Timestamptz(3)
+  absoluteUntil DateTime @db.Timestamptz(3)
+
+  @@index([idleUntil])
+}
+
+model WebAuthLimit {
+  id     Int    @id
+  bucket BigInt
+  count  Int
+}

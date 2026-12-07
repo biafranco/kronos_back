@@ -79,6 +79,7 @@ model UserPreferences {
   notificationsEnabled      Boolean                 @default(true)
   socialNotifications       Boolean                 @default(true)
   aiEnabled                 Boolean                 @default(true)
+  discoverableByEmail        Boolean                 @default(true)
   shareStats                Boolean                 @default(false)
   createdAt                 DateTime                @default(now())
   updatedAt                 DateTime                @updatedAt

@@ -1,13 +1,15 @@
+import type { ArchivedPageDto } from '../shared/dtos/archived-page.dto.js';
+import { agendaOwner, readDeadline } from '../shared/utils/agenda-time.js';
 import {
   Injectable,
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
 
-import { Origin, type Prisma, type PrismaClient } from '@prisma/client';
+import { Origin, type Prisma } from '@prisma/client';
 import { syncTaskCompletion } from '../shared/utils/task-milestone-sync.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { awardExperience } from '../gamification/utils/experience.utils.js';
+import { awardExperience, revokeExperience } from '../gamification/utils/experience.utils.js';
 import { XP_REWARDS } from '../gamification/gamification.constants.js';
 
 import {
@@ -16,7 +18,7 @@ import {
   CreateMilestoneDto,
   UpdateMilestoneDto,
 } from './dtos/goal.dto.js';
-import { DefaultArgs } from '@prisma/client/runtime/library';
+import { lockActivityOwner } from '../shared/utils/lock-activity-owner.js';
 
 const goalInclude = {
   category: true,
@@ -57,8 +59,9 @@ export class GoalsService {
   private async getGoal(
     userId: string,
     id: string,
+    db: Prisma.TransactionClient = this.prisma,
   ) {
-    const goal = await this.prisma.goal.findFirst({
+    const goal = await db.goal.findFirst({
       where: {
         id,
         userId,
@@ -118,10 +121,11 @@ export class GoalsService {
 private async validateTask(
   userId: string,
   taskId?: string | null,
+  db: Prisma.TransactionClient = this.prisma,
 ) {
   if (!taskId) return null;
 
-  const task = await this.prisma.task.findFirst({
+  const task = await db.task.findFirst({
     where: {
       id: taskId,
       userId,
@@ -152,6 +156,32 @@ private async validateTask(
     );
   }
 
+  async findArchived(keycloakId: string, { q, after, limit = 25 }: ArchivedPageDto) {
+    const userId = await this.getUserId(keycloakId);
+    const search = q?.trim();
+    const where: Prisma.GoalWhereInput = {
+      userId,
+      archivedAt: { not: null },
+      ...(search && { OR: [
+        { title: { contains: search, mode: 'insensitive' } },
+        { description: { contains: search, mode: 'insensitive' } },
+      ] }),
+    };
+    if (after && !await this.prisma.goal.findFirst({
+      where: { ...where, id: after }, select: { id: true },
+    })) throw new NotFoundException('Página indisponível.');
+    const rows = await this.prisma.goal.findMany({
+      where,
+      select: { id: true, title: true, description: true, archivedAt: true },
+      orderBy: [{ archivedAt: 'desc' }, { id: 'desc' }],
+      ...(after && { cursor: { id: after }, skip: 1 }),
+      take: limit,
+    });
+    return rows.map((row) => ({
+      id: row.id, title: row.title, description: row.description, archivedAt: row.archivedAt,
+    }));
+  }
+
   async findOne(
     keycloakId: string,
     id: string,
@@ -169,7 +199,7 @@ private async validateTask(
     db: Prisma.TransactionClient = this.prisma,
     origin: Origin = Origin.MANUAL,
   ) {
-    const userId = await this.getUserId(keycloakId, db);
+    const { id: userId, timezone } = await agendaOwner(db, keycloakId);
 
     await this.validateCategory(
       userId,
@@ -179,10 +209,12 @@ private async validateTask(
 
     const goal = await db.goal.create({
       data: {
-        ...dto,
+        title: dto.title,
+        description: dto.description,
+        categoryId: dto.categoryId,
         origin,
         dueAt: dto.dueAt
-          ? new Date(dto.dueAt)
+          ? readDeadline(dto.dueAt, timezone)
           : null,
         userId,
       },
@@ -197,7 +229,7 @@ private async validateTask(
     id: string,
     dto: UpdateGoalDto,
   ) {
-    const userId = await this.getUserId(keycloakId);
+    const { id: userId, timezone } = await agendaOwner(this.prisma, keycloakId);
 
     await this.getGoal(userId, id);
 
@@ -215,7 +247,7 @@ private async validateTask(
         ...(dueAt !== undefined
           ? {
               dueAt: dueAt
-                ? new Date(dueAt)
+                ? readDeadline(dueAt, timezone)
                 : null,
             }
           : {}),
@@ -234,6 +266,7 @@ private async validateTask(
     const userId = await this.getUserId(keycloakId);
 
     return this.prisma.$transaction(async (tx) => {
+      await lockActivityOwner(tx, userId);
       const goal = await tx.goal.findFirst({
         where: {
           id,
@@ -258,6 +291,8 @@ private async validateTask(
         );
       }
 
+      if (completed === Boolean(goal.completedAt)) return this.withProgress(goal);
+
       const updated = await tx.goal.update({
         where: { id, userId },
         data: {
@@ -268,215 +303,110 @@ private async validateTask(
         include: goalInclude,
       });
 
-      if (completed) {
+      if (updated.completedAt) {
         await awardExperience(tx, {
           userId,
           sourceKey: `goal:${id}`,
           reason: 'GOAL_COMPLETED',
           points: XP_REWARDS.GOAL,
-          occurredAt: updated.completedAt!,
+          occurredAt: updated.completedAt,
         });
+      } else {
+        await revokeExperience(tx, userId, `goal:${id}`);
       }
 
       return this.withProgress(updated);
     });
   }
 
-  async remove(
+  async remove(keycloakId: string, id: string) {
+    const userId = await this.getUserId(keycloakId);
+    return this.prisma.$transaction(async tx => {
+      await lockActivityOwner(tx, userId);
+      await this.getGoal(userId, id, tx);
+      await tx.goal.update({
+        where: { id, userId, archivedAt: null },
+        data: { archivedAt: new Date() },
+      });
+      return { success: true };
+    });
+  }
+
+  async createMilestone(keycloakId: string, goalId: string, dto: CreateMilestoneDto) {
+    const userId = await this.getUserId(keycloakId);
+    return this.prisma.$transaction(async (tx) => {
+      await lockActivityOwner(tx, userId);
+      const goal = await this.getGoal(userId, goalId, tx);
+      if (goal.completedAt) {
+        throw new BadRequestException('Reopen the goal before adding milestones');
+      }
+
+      const task = await this.validateTask(userId, dto.taskId, tx);
+      const lastPosition = goal.milestones.reduce(
+        (max, milestone) => Math.max(max, milestone.position),
+        -1,
+      );
+      await tx.goalMilestone.create({
+        data: {
+          title: dto.title,
+          taskId: dto.taskId,
+          goalId,
+          position: lastPosition + 1,
+          completedAt: task?.status === 'COMPLETED' ? task.completedAt ?? new Date() : null,
+        },
+      });
+
+      return this.withProgress(await this.getGoal(userId, goalId, tx));
+    });
+  }
+
+  async updateMilestone(
     keycloakId: string,
-    id: string,
+    goalId: string,
+    milestoneId: string,
+    dto: UpdateMilestoneDto,
   ) {
     const userId = await this.getUserId(keycloakId);
+    return this.prisma.$transaction(async (tx) => {
+      await lockActivityOwner(tx, userId);
+      const goal = await this.getGoal(userId, goalId, tx);
+      const milestone = goal.milestones.find((item) => item.id === milestoneId);
+      if (!milestone) throw new NotFoundException('Milestone not found');
 
-    await this.getGoal(userId, id);
+      const { completed, ...data } = dto;
+      const taskId = dto.taskId === undefined ? milestone.taskId : dto.taskId;
+      const task = await this.validateTask(userId, taskId, tx);
 
-    await this.prisma.goal.update({
-      where: { id, userId },
-      data: {
-        archivedAt: new Date(),
-      },
+      let completedAt = milestone.completedAt;
+      if (task && task.id !== milestone.taskId) {
+        completedAt = task.status === 'COMPLETED' ? task.completedAt ?? new Date() : null;
+      }
+      if (completed !== undefined) {
+        completedAt = completed ? completedAt ?? new Date() : null;
+      }
+
+      if (Object.keys(data).length || completedAt?.getTime() !== milestone.completedAt?.getTime()) {
+        await tx.goalMilestone.update({
+          where: { id: milestoneId, goalId },
+          data: { ...data, completedAt },
+        });
+      }
+      if (task && completed !== undefined) {
+        await syncTaskCompletion(tx, userId, task.id, completed);
+      }
+      if (!completedAt && goal.completedAt) {
+        await tx.goal.update({
+          where: { id: goalId, userId },
+          data: { completedAt: null },
+        });
+      }
+      if (!completedAt && (completed === false || goal.completedAt)) {
+        await revokeExperience(tx, userId, `goal:${goalId}`);
+      }
+
+      return this.withProgress(await this.getGoal(userId, goalId, tx));
     });
-
-    return { success: true };
   }
-
-async createMilestone(
-  keycloakId: string,
-  goalId: string,
-  dto: CreateMilestoneDto,
-) {
-  const userId = await this.getUserId(keycloakId);
-  const goal = await this.getGoal(userId, goalId);
-
-  if (goal.completedAt) {
-    throw new BadRequestException(
-      'Reopen the goal before adding milestones',
-    );
-  }
-
-  const task = await this.validateTask(
-    userId,
-    dto.taskId,
-  );
-
-  const lastPosition = goal.milestones.reduce(
-    (max, milestone) =>
-      Math.max(max, milestone.position),
-    -1,
-  );
-
-  await this.prisma.goalMilestone.create({
-    data: {
-      ...dto,
-      goalId,
-      position: lastPosition + 1,
-      completedAt:
-        task?.status === 'COMPLETED'
-          ? task.completedAt ?? new Date()
-          : null,
-    },
-  });
-
-  return this.findOne(keycloakId, goalId);
-}
-
-async updateMilestone(
-  keycloakId: string,
-  goalId: string,
-  milestoneId: string,
-  dto: UpdateMilestoneDto,
-) {
-  const userId = await this.getUserId(keycloakId);
-
-  return this.prisma.$transaction(async (tx) => {
-    const goal = await tx.goal.findFirst({
-      where: {
-        id: goalId,
-        userId,
-        archivedAt: null,
-      },
-      include: goalInclude,
-    });
-
-    if (!goal) {
-      throw new NotFoundException('Goal not found');
-    }
-
-    const milestone = goal.milestones.find(
-      (item) => item.id === milestoneId,
-    );
-
-    if (!milestone) {
-      throw new NotFoundException(
-        'Milestone not found',
-      );
-    }
-
-    const { completed, ...data } = dto;
-
-    const taskId =
-      dto.taskId !== undefined
-        ? dto.taskId
-        : milestone.taskId;
-
-    const task = taskId
-      ? await tx.task.findFirst({
-          where: {
-            id: taskId,
-            userId,
-            archivedAt: null,
-          },
-        })
-      : null;
-
-    if (taskId && !task) {
-      throw new NotFoundException('Task not found');
-    }
-
-    let completedAt = milestone.completedAt;
-
-    // Se uma nova tarefa foi vinculada,
-    // herda o status dela.
-    if (
-      dto.taskId !== undefined &&
-      dto.taskId !== milestone.taskId &&
-      task
-    ) {
-      completedAt =
-        task.status === 'COMPLETED'
-          ? task.completedAt ?? new Date()
-          : null;
-    }
-
-    // Se houve uma alteração explícita de conclusão.
-    if (completed !== undefined) {
-      completedAt = completed
-        ? completedAt ?? new Date()
-        : null;
-    }
-
-    await tx.goalMilestone.update({
-      where: {
-        id: milestoneId,
-        goalId,
-      },
-      data: {
-        ...data,
-        completedAt,
-      },
-    });
-
-    // Sincroniza a tarefa e suas outras etapas.
-    if (taskId && completed !== undefined) {
-      await syncTaskCompletion(
-        tx,
-        userId,
-        taskId,
-        completed,
-      );
-    }
-
-    // Reabre a meta se a etapa ficou pendente.
-    if (completed === true) {
-      await awardExperience(tx, {
-        userId,
-        sourceKey: `goal:${goalId}`,
-        reason: 'GOAL_COMPLETED',
-        points: XP_REWARDS.GOAL,
-        occurredAt: new Date(),
-      });
-    } else if (completed === false) {
-      await revokeExperience(
-        tx,
-        userId,
-        `goal:${goalId}`,
-      );
-    }
-
-    if (!completedAt && goal.completedAt) {
-      await tx.goal.update({
-        where: {
-          id: goalId,
-          userId,
-        },
-        data: {
-          completedAt: null,
-        },
-      });
-    }
-
-    const updatedGoal =
-      await tx.goal.findUniqueOrThrow({
-        where: {
-          id: goalId,
-          userId,
-        },
-        include: goalInclude,
-      });
-
-    return this.withProgress(updatedGoal);
-  });
-}
 
   async removeMilestone(
     keycloakId: string,
@@ -484,32 +414,20 @@ async updateMilestone(
     milestoneId: string,
   ) {
     const userId = await this.getUserId(keycloakId);
-    const goal = await this.getGoal(userId, goalId);
+    return this.prisma.$transaction(async (tx) => {
+      await lockActivityOwner(tx, userId);
+      const goal = await this.getGoal(userId, goalId, tx);
+      if (goal.completedAt) {
+        throw new BadRequestException('Reopen the goal before deleting milestones');
+      }
 
-    if (goal.completedAt) {
-      throw new BadRequestException(
-        'Reopen the goal before deleting milestones',
-      );
-    }
-
-    const result =
-      await this.prisma.goalMilestone.deleteMany({
-        where: {
-          id: milestoneId,
-          goalId,
-        },
+      const result = await tx.goalMilestone.deleteMany({
+        where: { id: milestoneId, goalId },
       });
-
-    if (!result.count) {
-      throw new NotFoundException(
-        'Milestone not found',
-      );
-    }
-
-    return this.findOne(keycloakId, goalId);
+      if (!result.count) {
+        throw new NotFoundException('Milestone not found');
+      }
+      return this.withProgress(await this.getGoal(userId, goalId, tx));
+    });
   }
-}
-
-function revokeExperience(tx: Omit<PrismaClient<Prisma.PrismaClientOptions, never, DefaultArgs>, "$connect" | "$disconnect" | "$on" | "$transaction" | "$extends">, userId: string, arg2: string) {
-  throw new Error('Function not implemented.');
 }

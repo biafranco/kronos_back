@@ -41,6 +41,11 @@ model WhatsAppInbound {
   status     String   @default("PENDING")
   receivedAt DateTime @default(now())
   claimedAt  DateTime?
+  attempts Int @default(0)
+  response Json?
+  replyIndex Int @default(0)
+  sendAttempts Int @default(0)
+  availableAt DateTime @default(now())
 
   @@index([status, receivedAt])
 }

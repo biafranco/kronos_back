@@ -43,6 +43,7 @@ model Competition {
   status       CompetitionStatus        @default(DRAFT)
   targetScore  Int?
   finishedAt   DateTime?
+  scoringVersion Int @default(0)
   createdAt    DateTime                 @default(now())
   updatedAt    DateTime                 @updatedAt
   groupId      String
@@ -81,8 +82,10 @@ model CompetitionParticipant {
   competition   Competition           @relation("CompetitionParticipant_competition", fields: [competitionId], references: [id], onDelete: Cascade)
   scores        CompetitionScoreLog[] @relation("CompetitionScoreLog_participant")
   fulfillments  StakeFulfillment[]    @relation("StakeFulfillment_participant")
+  contributions CompetitionContribution[]
 
   @@unique([competitionId, userId])
+  @@index([userId])
 }
 
 model CompetitionScoreLog {
@@ -126,4 +129,16 @@ model StakeFulfillment {
   participant   CompetitionParticipant @relation("StakeFulfillment_participant", fields: [participantId], references: [id], onDelete: Cascade)
 
   @@unique([stakeId, participantId])
+}
+
+model CompetitionContribution {
+  participantId String
+  participant CompetitionParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  metric CompetitionMetric
+  sourceKey String
+  occurredAt DateTime
+  units Int
+  active Boolean @default(true)
+
+  @@id([participantId, metric, sourceKey])
 }

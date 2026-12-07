@@ -1,3 +1,4 @@
+import { endOfCivilDay } from '../shared/utils/agenda-time.js';
 import { DateTime } from 'luxon';
 import { aiActionSchema, type AIAction } from './schemas/ai-action.schema.js';
 
@@ -290,7 +291,7 @@ export function parseExplicitCreation(
     if (clock !== undefined && (!date || !at(date, clock)))
       return ask('informe a data e um horário local válido para o prazo.');
     const dueAt = date
-      ? (clock === undefined ? date.endOf('day') : at(date, clock))!.toISO()!
+      ? (clock === undefined ? endOfCivilDay(date) : at(date, clock))!.toISO()!
       : undefined;
     if (kind === 'goal' && minutes)
       return ask(

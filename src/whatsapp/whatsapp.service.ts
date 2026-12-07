@@ -6,7 +6,7 @@ import {
   type OnApplicationBootstrap,
   type OnModuleDestroy,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, type WhatsAppInbound } from '@prisma/client';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { AIService } from '../ai/ai.service.js';
@@ -18,6 +18,7 @@ import {
   phonePattern,
   validWindow,
   WhatsAppMetaService,
+  WhatsAppSendFailure,
   type IncomingMessage,
   type Reply,
 } from './whatsapp-meta.service.js';
@@ -25,6 +26,23 @@ import { proposalReply } from './whatsapp-proposal.js';
 
 const idle = 30_000;
 const stale = 5 * 60_000;
+const retention = 7 * 86_400_000;
+const maxAttempts = 3;
+const replySchema = z.object({
+  text: z.string(),
+  suggestionId: z.uuid().optional(),
+});
+const responseSchema = z.object({
+  session: z
+    .object({
+      id: z.uuid(),
+      conversationId: z.uuid(),
+      phone: z.string().regex(phonePattern),
+    })
+    .optional(),
+  replies: z.array(replySchema).max(11),
+});
+type Delivery = z.infer<typeof responseSchema>;
 const linkCommand = /^vincular\s+(\d{8})$/i;
 const decisionCommand = /^(confirmar|rejeitar)(?:\s+|:)([a-f\d-]{36})$/i;
 const help =
@@ -190,68 +208,249 @@ export class WhatsAppService
     this.running = true;
     this.wakeRequested = false;
     try {
-      const recovered = await this.prisma.whatsAppInbound.updateMany({
-        where: {
-          status: 'PROCESSING',
-          claimedAt: { lt: new Date(Date.now() - stale) },
-        },
-        data: { status: 'FAILED', payload: Prisma.DbNull },
-      });
-      if (recovered.count)
-        this.logger.warn({ event: 'queue_recovery', failed: recovered.count });
+      await this.recover();
       let visited = 0;
       for (; visited < 100 && !this.stopping; visited++) {
         const next = await this.prisma.whatsAppInbound.findFirst({
-          where: { status: 'PENDING' },
+          where: {
+            status: { in: ['PENDING', 'READY'] },
+            availableAt: { lte: new Date() },
+          },
           orderBy: [{ receivedAt: 'asc' }, { providerId: 'asc' }],
         });
         if (!next) break;
-        const claimed = await this.prisma.whatsAppInbound.updateMany({
-          where: { providerId: next.providerId, status: 'PENDING' },
-          data: { status: 'PROCESSING', claimedAt: new Date() },
-        });
-        if (!claimed.count) {
-          this.logger.log({ event: 'queue_claim', result: 'already_claimed' });
-          continue;
-        }
-
-        let status = 'DONE';
-        let result = 'processed';
-        try {
-          const parsed = jobSchema.safeParse(next.payload);
-          if (!parsed.success) result = 'invalid_payload';
-          else if (!validWindow(parsed.data.sentAt))
-            result = 'outside_service_window';
-          else if (
-            this.meta.recipient(parsed.data.replyTo ?? parsed.data.phone) !==
-            parsed.data.phone
-          ) {
-            result = 'recipient_not_allowed';
-          } else {
-            this.logger.log({
-              event: 'queue_claim',
-              result: 'processing',
-              kind: parsed.data.kind,
-            });
-            await this.process(next.providerId, parsed.data);
-          }
-        } catch {
-          status = 'FAILED';
-          result = 'processing_error';
-        }
-        await this.prisma.whatsAppInbound.updateMany({
-          where: { providerId: next.providerId, status: 'PROCESSING' },
-          data: { status, payload: Prisma.DbNull },
-        });
-        if (status === 'FAILED')
-          this.logger.warn({ event: 'queue_finish', status, result });
-        else this.logger.log({ event: 'queue_finish', status, result });
+        if (next.status === 'READY') await this.deliver(next);
+        else await this.prepare(next);
       }
       if (visited === 100) this.wakeRequested = true;
     } finally {
       this.running = false;
       if (this.wakeRequested) this.wake();
     }
+  }
+
+  private async recover() {
+    const before = new Date(Date.now() - stale);
+    await this.prisma.whatsAppInbound.updateMany({
+      where: {
+        status: 'PROCESSING',
+        claimedAt: { lt: before },
+        attempts: { lt: maxAttempts },
+      },
+      data: { status: 'PENDING', claimedAt: null },
+    });
+    await this.prisma.whatsAppInbound.updateMany({
+      where: { status: 'PROCESSING', claimedAt: { lt: before } },
+      data: { status: 'FAILED' },
+    });
+    // Meta may have accepted an in-flight send. An expired lease must never resend it.
+    await this.prisma.whatsAppInbound.updateMany({
+      where: { status: 'SENDING', claimedAt: { lt: before } },
+      data: { status: 'UNKNOWN' },
+    });
+    await this.prisma.whatsAppInbound.updateMany({
+      where: {
+        status: { in: ['FAILED', 'UNKNOWN'] },
+        receivedAt: { lt: new Date(Date.now() - retention) },
+        OR: [
+          { payload: { not: Prisma.DbNull } },
+          { response: { not: Prisma.DbNull } },
+        ],
+      },
+      data: { payload: Prisma.DbNull, response: Prisma.DbNull },
+    });
+  }
+
+  private eligible(job: Job) {
+    return (
+      validWindow(job.sentAt) &&
+      this.meta.recipient(job.replyTo ?? job.phone) === job.phone
+    );
+  }
+
+  private async prepare(next: WhatsAppInbound) {
+    const claimedAt = new Date();
+    const lease = {
+      providerId: next.providerId,
+      status: 'PROCESSING',
+      claimedAt,
+    };
+    const claimed = await this.prisma.whatsAppInbound.updateMany({
+      where: {
+        providerId: next.providerId,
+        status: 'PENDING',
+        availableAt: { lte: claimedAt },
+      },
+      data: { status: 'PROCESSING', claimedAt, attempts: { increment: 1 } },
+    });
+    if (!claimed.count) return;
+    const parsed = jobSchema.safeParse(next.payload);
+    if (!parsed.success || !this.eligible(parsed.data)) {
+      await this.prisma.whatsAppInbound.updateMany({
+        where: lease,
+        data: { status: 'DONE', payload: Prisma.DbNull },
+      });
+      return;
+    }
+    const stage = async (
+      delivery: Delivery,
+      db: Prisma.TransactionClient = this.prisma,
+    ) => {
+      const saved = await db.whatsAppInbound.updateMany({
+        where: lease,
+        data: delivery.replies.length
+          ? { status: 'READY', response: delivery, claimedAt: null }
+          : { status: 'DONE', payload: Prisma.DbNull, claimedAt: null },
+      });
+      if (!saved.count) throw new Error('WhatsApp processing lease expired');
+    };
+    try {
+      if (parsed.data.kind === 'link') {
+        const job = parsed.data;
+        // Persist the reply in the same transaction that consumes the link challenge.
+        await this.link.redeem(job.phone, job.hash, job.sentAt, (db, account) =>
+          stage(this.linkResponse(job, account), db),
+        );
+      } else {
+        await stage(await this.process(next.providerId, parsed.data));
+      }
+    } catch {
+      await this.prisma.whatsAppInbound.updateMany({
+        where: lease,
+        data:
+          next.attempts + 1 >= maxAttempts
+            ? { status: 'FAILED' }
+            : {
+                status: 'PENDING',
+                claimedAt: null,
+                availableAt: new Date(Date.now() + idle),
+              },
+      });
+      this.logger.warn({ event: 'queue_finish', result: 'processing_error' });
+    }
+  }
+
+  private linkResponse(
+    job: Job,
+    account: Omit<Session, 'phone'> | null,
+  ): Delivery {
+    return account
+      ? {
+          session: { ...account, phone: job.phone },
+          replies: [
+            {
+              text: 'Telefone vinculado ao Kronos. Envie “ajuda” para ver os comandos.',
+            },
+          ],
+        }
+      : {
+          replies: [
+            {
+              text: 'Código inválido, expirado ou telefone já vinculado. Confira a aba WhatsApp do aplicativo.',
+            },
+          ],
+        };
+  }
+
+  private async deliver(next: WhatsAppInbound) {
+    const job = jobSchema.safeParse(next.payload);
+    const response = responseSchema.safeParse(next.response);
+    const reply = response.success
+      ? response.data.replies[next.replyIndex]
+      : undefined;
+    const session = response.success ? response.data.session : undefined;
+    if (
+      !job.success ||
+      !response.success ||
+      !reply ||
+      !this.eligible(job.data) ||
+      (session && !(await this.live(session)))
+    ) {
+      await this.prisma.whatsAppInbound.updateMany({
+        where: {
+          providerId: next.providerId,
+          status: 'READY',
+          replyIndex: next.replyIndex,
+        },
+        data: {
+          status: 'DONE',
+          payload: Prisma.DbNull,
+          response: Prisma.DbNull,
+        },
+      });
+      return;
+    }
+    const claimedAt = new Date();
+    const lease = { providerId: next.providerId, status: 'SENDING', claimedAt };
+    const claimed = await this.prisma.whatsAppInbound.updateMany({
+      where: {
+        providerId: next.providerId,
+        status: 'READY',
+        replyIndex: next.replyIndex,
+        availableAt: { lte: claimedAt },
+      },
+      data: { status: 'SENDING', claimedAt, sendAttempts: { increment: 1 } },
+    });
+    if (!claimed.count) return;
+    let providerId: string | null;
+    try {
+      providerId = await this.meta.send(
+        job.data.replyTo ?? job.data.phone,
+        job.data.sentAt,
+        reply,
+      );
+    } catch (error) {
+      const disposition =
+        error instanceof WhatsAppSendFailure ? error.disposition : 'unknown';
+      const retry =
+        disposition === 'retry' && next.sendAttempts + 1 < maxAttempts;
+      await this.prisma.whatsAppInbound.updateMany({
+        where: lease,
+        data: retry
+          ? {
+              status: 'READY',
+              claimedAt: null,
+              availableAt: new Date(
+                Date.now() + idle * (next.sendAttempts + 1),
+              ),
+            }
+          : { status: disposition === 'unknown' ? 'UNKNOWN' : 'FAILED' },
+      });
+      return;
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const more =
+        providerId !== null &&
+        next.replyIndex + 1 < response.data.replies.length;
+      const updated = await tx.whatsAppInbound.updateMany({
+        where: lease,
+        data: more
+          ? {
+              status: 'READY',
+              claimedAt: null,
+              replyIndex: { increment: 1 },
+              sendAttempts: 0,
+            }
+          : {
+              status: providerId ? 'DONE' : 'SKIPPED',
+              claimedAt: null,
+              payload: Prisma.DbNull,
+              response: Prisma.DbNull,
+            },
+      });
+      if (updated.count && providerId && session) {
+        await tx.whatsAppMessage.createMany({
+          data: {
+            providerId,
+            inbound: false,
+            content: reply.text.slice(0, 4096),
+            status: 'SENT',
+            accountId: session.id,
+          },
+          skipDuplicates: true,
+        });
+      }
+    });
   }
 
   private async live(session: Session) {
@@ -266,34 +465,18 @@ export class WhatsAppService
     });
   }
 
-  private async process(id: string, job: Job) {
-    if (job.kind === 'link') {
-      const account = await this.link.redeem(job.phone, job.hash, job.sentAt);
-      this.logger.log({
-        event: 'queue_link',
-        result: account ? 'linked' : 'challenge_not_redeemed',
-      });
-      if (account) {
-        await this.reply(
-          job,
+  private async process(
+    id: string,
+    job: Exclude<Job, { kind: 'link' }>,
+  ): Promise<Delivery> {
+    if (job.kind === 'unlinked')
+      return {
+        replies: [
           {
-            text: 'Telefone vinculado ao Kronos. Envie “ajuda” para ver os comandos.',
+            text: 'Abra a aba WhatsApp do Kronos e gere um código para seu telefone. Envie “vincular” seguido do código.',
           },
-          { ...account, phone: job.phone },
-        );
-      } else {
-        await this.reply(job, {
-          text: 'Código inválido, expirado ou telefone já vinculado. Confira a aba WhatsApp do aplicativo.',
-        });
-      }
-      return;
-    }
-    if (job.kind === 'unlinked') {
-      await this.reply(job, {
-        text: 'Abra a aba WhatsApp do Kronos e gere um código para seu telefone. Envie “vincular” seguido do código.',
-      });
-      return;
-    }
+        ],
+      };
     const session = {
       id: job.accountId,
       conversationId: job.conversationId,
@@ -305,7 +488,7 @@ export class WhatsAppService
         event: 'queue_message',
         result: 'binding_no_longer_active',
       });
-      return;
+      return { replies: [] };
     }
     const decision = decisionCommand.exec(job.text);
     const isDecision = decision && z.uuid().safeParse(decision[2]).success;
@@ -376,7 +559,7 @@ export class WhatsAppService
                 : 'Não consegui responder agora. Envie uma nova mensagem para tentar novamente.';
       responses = [{ text: message }];
     }
-    for (const response of responses) await this.reply(job, response, session);
+    return { replies: responses, session };
   }
 
   private warnings(evidence: Prisma.JsonValue | undefined) {
@@ -451,32 +634,5 @@ export class WhatsAppService
         proposalReply(item, timezone),
       ),
     ];
-  }
-
-  private async reply(job: Job, reply: Reply, session?: Session) {
-    if (session && !(await this.live(session))) {
-      this.logger.log({
-        event: 'queue_reply',
-        result: 'binding_no_longer_active',
-      });
-      return;
-    }
-    const id = await this.meta.send(
-      job.replyTo ?? job.phone,
-      job.sentAt,
-      reply,
-    );
-    if (id && session) {
-      await this.prisma.whatsAppMessage.createMany({
-        data: {
-          providerId: id,
-          inbound: false,
-          content: reply.text.slice(0, 4096),
-          status: 'SENT',
-          accountId: session.id,
-        },
-        skipDuplicates: true,
-      });
-    }
   }
 }

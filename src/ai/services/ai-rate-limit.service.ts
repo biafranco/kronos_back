@@ -1,4 +1,10 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { randomInt } from 'node:crypto';
+import {
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
@@ -8,6 +14,31 @@ export class AIRateLimitService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
   ) {}
+
+  async withConversationLease<T>(
+    conversationId: string,
+    generate: () => Promise<T>,
+  ): Promise<T> {
+    const key = `conversation-generation:${conversationId}`;
+    const token = randomInt(1, 2_147_483_647);
+    const now = Math.floor(Date.now() / 1000);
+    const deadline = now + 120;
+    const claimed = await this.prisma.$executeRaw`
+      INSERT INTO "AIRateLimit" ("key", "window", "count") VALUES (${key}, ${deadline}, ${token})
+      ON CONFLICT ("key") DO UPDATE SET "window" = EXCLUDED."window", "count" = EXCLUDED."count"
+      WHERE "AIRateLimit"."window" <= ${now}
+    `;
+    if (!claimed)
+      throw new ConflictException('Esta conversa ainda está sendo processada.');
+    try {
+      return await generate();
+    } finally {
+      // A completed response is still valid if release fails. The lease expires on its own.
+      await this.prisma.aIRateLimit
+        .deleteMany({ where: { key, count: token, window: deadline } })
+        .catch(() => undefined);
+    }
+  }
 
   async consume(userId: string, dashboard = false) {
     const now = Date.now();

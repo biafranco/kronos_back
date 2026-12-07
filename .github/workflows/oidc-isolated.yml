@@ -1,0 +1,68 @@
+name: OIDC isolated browser verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      frontend_sha:
+        description: Reviewed full commit SHA from biafranco/kronos_front
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  oidc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Validate frontend revision
+        working-directory: .
+        env:
+          FRONTEND_SHA: ${{ inputs.frontend_sha }}
+        run: '[[ "$FRONTEND_SHA" =~ ^[0-9a-f]{40}$ ]]'
+
+      - uses: actions/checkout@v4
+        with:
+          path: backend
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: biafranco/kronos_front
+          ref: ${{ inputs.frontend_sha }}
+          path: frontend
+          token: ${{ secrets.OIDC_FRONTEND_READ_TOKEN || github.token }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: backend/package.json
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: backend/.node-version
+          cache: pnpm
+          cache-dependency-path: |
+            backend/pnpm-lock.yaml
+            frontend/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile --prod=false
+
+      - name: Install frontend and Chromium
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile --prod=false
+          pnpm exec playwright install --with-deps chromium --only-shell
+
+      - name: Validate OIDC with disposable Keycloak and PostgreSQL
+        env:
+          KRONOS_TEST_FRONTEND: ../frontend
+          NEXT_TELEMETRY_DISABLED: '1'
+          KRONOS_TEST_RELEASE_JOURNEY: '1'
+        run: pnpm test:integration --oidc

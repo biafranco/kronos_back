@@ -1,11 +1,20 @@
 import {
+  civilDatePattern,
+  instantPattern,
+} from '../../shared/utils/agenda-time.js';
+import {
   IsString,
   IsNotEmpty,
   IsOptional,
   IsDateString,
+  IsInt,
+  Min,
+  ValidateIf,
   IsBoolean,
+  IsIn,
   IsUUID,
   MaxLength,
+  Matches,
 } from 'class-validator';
 
 export class CreateEventDto {
@@ -16,19 +25,21 @@ export class CreateEventDto {
 
   @IsOptional()
   @IsString()
-  description?: string;
+  description?: string | null;
 
   @IsOptional()
   @IsString()
-  location?: string;
+  location?: string | null;
 
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(instantPattern)
   startsAt!: string;
 
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(instantPattern)
   endsAt!: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsBoolean()
   allDay?: boolean;
 
@@ -38,7 +49,12 @@ export class CreateEventDto {
 }
 
 export class UpdateEventDto {
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  revision?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @IsNotEmpty()
   @MaxLength(200)
@@ -46,25 +62,40 @@ export class UpdateEventDto {
 
   @IsOptional()
   @IsString()
-  description?: string;
+  description?: string | null;
 
   @IsOptional()
   @IsString()
-  location?: string;
+  location?: string | null;
 
-  @IsOptional()
-  @IsDateString()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsDateString({ strict: true })
+  @Matches(instantPattern)
   startsAt?: string;
 
-  @IsOptional()
-  @IsDateString()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsDateString({ strict: true })
+  @Matches(instantPattern)
   endsAt?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsBoolean()
   allDay?: boolean;
 
   @IsOptional()
   @IsUUID()
   categoryId?: string | null;
+}
+export class EventListDto {
+  @ValidateIf((_object, value) => value !== undefined)
+  @Matches(civilDatePattern)
+  from?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Matches(civilDatePattern)
+  to?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(['true'])
+  upcoming?: 'true';
 }

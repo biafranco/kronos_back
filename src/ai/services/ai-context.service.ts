@@ -67,11 +67,11 @@ export class AIContextService {
               estimatedMinutes: true,
             },
             orderBy: { position: 'asc' },
-            take: 20,
+            take: 6,
           },
         },
-        orderBy: { dueAt: 'asc' },
-        take: 60,
+        orderBy: [{ dueAt: 'asc' }, { id: 'asc' }],
+        take: 30,
       }),
 
       this.prisma.habit.findMany({
@@ -94,7 +94,8 @@ export class AIContextService {
             },
           },
         },
-        take: 30,
+        orderBy: { id: 'asc' },
+        take: 15,
       }),
 
       this.prisma.goal.findMany({
@@ -114,7 +115,7 @@ export class AIContextService {
               taskId: true,
             },
             orderBy: { position: 'asc' },
-            take: 20,
+            take: 6,
           },
         },
         take: 30,
@@ -131,10 +132,11 @@ export class AIContextService {
           title: true,
           startsAt: true,
           endsAt: true,
+          revision: true,
           allDay: true,
         },
-        orderBy: { startsAt: 'asc' },
-        take: 100,
+        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+        take: 30,
       }),
 
       this.prisma.calendarEntry.findMany({
@@ -147,12 +149,13 @@ export class AIContextService {
           id: true,
           startsAt: true,
           endsAt: true,
+          revision: true,
           taskId: true,
           habitId: true,
           goalId: true,
         },
-        orderBy: { startsAt: 'asc' },
-        take: 100,
+        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+        take: 30,
       }),
     ]);
 
@@ -162,9 +165,6 @@ export class AIContextService {
         currentDate: now.toISOString(),
         timezone: user.timezone,
         preferences: {
-          mainObjective: user.preferences?.mainObjective,
-          challenges: user.preferences?.challenges,
-          organizationStyle: user.preferences?.organizationStyle,
           dailyAvailabilityMinutes: user.preferences?.dailyAvailabilityMinutes,
           dailyWorkloadLimitMinutes:
             user.preferences?.dailyWorkloadLimitMinutes,

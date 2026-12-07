@@ -1,14 +1,14 @@
+import { HistoryPageDto } from '../shared/dtos/history-page.dto.js';
 import {
   Controller,
   Get,
+  Query,
   Post,
   Patch,
   Body,
   Param,
-  UseGuards,
 } from '@nestjs/common';
 
-import { JwtGuard } from '../auth/guards/jwt/jwt.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
@@ -17,13 +17,12 @@ import { FocusService } from './focus.service.js';
 import { CreateFocusSessionDto } from './dtos/create-focus-session.dto.js';
 
 @Controller('focus')
-@UseGuards(JwtGuard)
 export class FocusController {
   constructor(private readonly focusService: FocusService) {}
 
   @Get('sessions')
-  findAll(@CurrentUser() user: AuthenticatedUser) {
-    return this.focusService.findAll(user.sub);
+  findAll(@CurrentUser() user: AuthenticatedUser, @Query() page: HistoryPageDto) {
+    return this.focusService.findAll(user.sub, page);
   }
 
   @Get('active')

@@ -1,8 +1,6 @@
-import {
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { lockActivityOwner } from '../shared/utils/lock-activity-owner.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CompleteOnboardingDto } from './dtos/complete-onboarding.dto.js';
 
@@ -10,10 +8,7 @@ import { CompleteOnboardingDto } from './dtos/complete-onboarding.dto.js';
 export class OnboardingService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async complete(
-    keycloakId: string,
-    dto: CompleteOnboardingDto,
-  ) {
+  async complete(keycloakId: string, dto: CompleteOnboardingDto) {
     return this.prisma.$transaction(async (tx) => {
       const user = await tx.user.findUnique({
         where: { keycloakId },
@@ -28,17 +23,24 @@ export class OnboardingService {
         return user;
       }
 
+      await lockActivityOwner(tx, user.id);
+      // An overlapping request may have completed while this transaction waited.
+      const lockedUser = await tx.user.findUniqueOrThrow({
+        where: { id: user.id },
+        include: { preferences: true },
+      });
+      if (lockedUser.onboardedAt) return lockedUser;
+
+      const preferences = {
+        mainObjective: dto.mainObjective,
+        challenges: dto.challenges,
+        organizationStyle: dto.organizationStyle,
+        dailyAvailabilityMinutes: dto.dailyAvailabilityMinutes,
+      };
       await tx.userPreferences.upsert({
-        where: {
-          userId: user.id,
-        },
-        update: {
-          ...dto,
-        },
-        create: {
-          userId: user.id,
-          ...dto,
-        },
+        where: { userId: user.id },
+        update: preferences,
+        create: { userId: user.id, ...preferences },
       });
 
       await tx.category.createMany({

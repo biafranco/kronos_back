@@ -1,14 +1,8 @@
-export type CalendarItemType =
-  | 'event'
-  | 'task'
-  | 'habit'
-  | 'goal';
+import type { Origin } from '@prisma/client';
 
-export type CalendarItemSource =
-  | 'EVENT'
-  | 'ENTRY'
-  | 'DEADLINE'
-  | 'RECURRENCE';
+export type CalendarItemType = 'event' | 'task' | 'habit' | 'goal';
+
+export type CalendarItemSource = 'EVENT' | 'ENTRY' | 'DEADLINE' | 'RECURRENCE';
 
 export interface CalendarItem {
   id: string;
@@ -17,6 +11,8 @@ export interface CalendarItem {
   description: string | null;
   type: CalendarItemType;
   source: CalendarItemSource;
+  origin: Origin;
+  revision: number | null;
   startsAt: string;
   endsAt: string | null;
   allDay: boolean;
@@ -26,6 +22,7 @@ export interface CalendarItem {
   conflict: boolean;
   conflictIds: string[];
   date: string;
+  occurrenceDate?: string;
 }
 
 export interface CalendarDay {

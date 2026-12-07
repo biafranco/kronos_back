@@ -1,44 +1,59 @@
 import {
+  civilDatePattern,
+  instantPattern,
+} from '../../shared/utils/agenda-time.js';
+import {
   IsDateString,
-  IsOptional,
+  IsInt,
+  Min,
+  ValidateIf,
   IsUUID,
   Matches,
 } from 'class-validator';
 
 export class CalendarQueryDto {
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @Matches(civilDatePattern)
   from!: string;
 
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @Matches(civilDatePattern)
   to!: string;
 }
 
 export class CreateCalendarEntryDto {
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(instantPattern)
   startsAt!: string;
 
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(instantPattern)
   endsAt!: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsUUID()
   taskId?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsUUID()
   habitId?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsUUID()
   goalId?: string;
 }
 
 export class UpdateCalendarEntryDto {
-  @IsOptional()
-  @IsDateString()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  revision?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsDateString({ strict: true })
+  @Matches(instantPattern)
   startsAt?: string;
 
-  @IsOptional()
-  @IsDateString()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsDateString({ strict: true })
+  @Matches(instantPattern)
   endsAt?: string;
 }

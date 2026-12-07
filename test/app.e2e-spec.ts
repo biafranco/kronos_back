@@ -7,6 +7,7 @@ import {
   FastifyAdapter,
   type NestFastifyApplication,
 } from '@nestjs/platform-fastify';
+import { configureHttp } from '../src/configure-http.js';
 import { AppModule } from '../src/app.module.js';
 import { AuthService } from '../src/auth/auth.service.js';
 import { LLMService } from '../src/ai/services/llm.service.js';
@@ -53,12 +54,13 @@ describe('AppController (e2e)', () => {
       new FastifyAdapter(),
       { rawBody: true },
     );
+    configureHttp(app);
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
   });
 
-  it('serves GET /', async () => {
-    const response = await app.inject({ method: 'GET', url: '/' });
+  it('serves GET /api', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api' });
     expect(response.statusCode).toBe(200);
     expect(response.body).toBe('Hello World!');
   });
@@ -66,13 +68,13 @@ describe('AppController (e2e)', () => {
   it('requires authentication before accepting a suggestion', async () => {
     const response = await app.inject({
       method: 'POST',
-      url: '/ai/suggestions/1b251941-e83b-49f3-a354-af5ddc67cf80/accept',
+      url: '/api/ai/suggestions/1b251941-e83b-49f3-a354-af5ddc67cf80/accept',
     });
     expect(response.statusCode).toBe(401);
   });
 
   it('returns the webhook challenge as plain text and rejects a different verification token', async () => {
-    const url = '/whatsapp/webhook?hub.mode=subscribe&hub.challenge=123';
+    const url = '/api/whatsapp/webhook?hub.mode=subscribe&hub.challenge=123';
     const valid = await app.inject({
       method: 'GET',
       url: url + '&hub.verify_token=fake-verify',
@@ -128,7 +130,7 @@ describe('AppController (e2e)', () => {
       createHmac('sha256', 'fake-app-secret').update(raw).digest('hex');
     const request = {
       method: 'POST' as const,
-      url: '/whatsapp/webhook',
+      url: '/api/whatsapp/webhook',
       headers: {
         'content-type': 'application/json',
         'x-hub-signature-256': signature,
@@ -148,10 +150,10 @@ describe('AppController (e2e)', () => {
 
   it('protects connection, code, unlink and history endpoints', async () => {
     const routes = [
-      ['GET', '/whatsapp/connection'],
-      ['POST', '/whatsapp/connection/code'],
-      ['DELETE', '/whatsapp/connection'],
-      ['GET', '/whatsapp/history'],
+      ['GET', '/api/whatsapp/connection'],
+      ['POST', '/api/whatsapp/connection/code'],
+      ['DELETE', '/api/whatsapp/connection'],
+      ['GET', '/api/whatsapp/history'],
     ] as const;
     for (const [method, url] of routes) {
       expect((await app.inject({ method, url })).statusCode).toBe(401);

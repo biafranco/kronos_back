@@ -5,15 +5,15 @@ import {
   Patch,
   Delete,
   Param,
+  Query,
   Body,
-  UseGuards,
 } from '@nestjs/common';
 
-import { JwtGuard } from '../auth/guards/jwt/jwt.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
 
+import { TaskHistoryDto } from './dtos/task-history.dto.js';
 import { TasksService } from './tasks.service.js';
 
 import {
@@ -28,15 +28,14 @@ import {
 } from './dtos/subtask.dto.js';
 
 @Controller('tasks')
-@UseGuards(JwtGuard)
 export class TasksController {
   constructor(
     private readonly tasksService: TasksService,
   ) {}
 
   @Get()
-  findAll(@CurrentUser() user: AuthenticatedUser) {
-    return this.tasksService.findAll(user.sub);
+  findAll(@CurrentUser() user: AuthenticatedUser, @Query() query: TaskHistoryDto) {
+    return this.tasksService.findAll(user.sub, query);
   }
 
   @Get(':id')

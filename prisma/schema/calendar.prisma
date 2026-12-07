@@ -9,6 +9,7 @@ model Event {
   origin      Origin     @default(MANUAL)
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
+  revision    Int        @default(0)
   userId      String
   user        User       @relation("Event_user", fields: [userId], references: [id], onDelete: Cascade)
   categoryId  String?
@@ -24,6 +25,8 @@ model CalendarEntry {
   endsAt    DateTime
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  revision  Int      @default(0)
+  origin    Origin   @default(MANUAL)
   userId    String
   user      User     @relation("CalendarEntry_user", fields: [userId], references: [id], onDelete: Cascade)
   taskId    String?

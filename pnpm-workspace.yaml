@@ -3,3 +3,8 @@ allowBuilds:
   '@prisma/engines': false
   esbuild: false
   prisma: false
+overrides:
+  'openai>undici': 6.29.1
+  '@prisma/config>effect': 3.22.1
+  '@nestjs/cli>minimatch': 11.0.10
+  '@prisma/config>deepmerge-ts': 8.0.0

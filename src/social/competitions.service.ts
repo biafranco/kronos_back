@@ -1,3 +1,4 @@
+import type { HistoryPageDto } from '../shared/dtos/history-page.dto.js';
 import {
   BadRequestException,
   ConflictException,
@@ -64,16 +65,44 @@ export class CompetitionsService {
     private readonly access: SocialAccessService,
   ) {}
 
-  async list(userId: string) {
+  async list(userId: string, { after, limit = 50 }: HistoryPageDto = {}) {
     const now = new Date();
+    const where: Prisma.CompetitionWhereInput = {
+      status: { not: 'DRAFT' },
+      OR: [
+        {
+          group: {
+            archivedAt: null,
+            members: { some: { userId, leftAt: null } },
+          },
+        },
+        {
+          endsAt: { lte: now },
+          OR: [
+            { participants: { some: { userId } } },
+            {
+              group: {
+                archivedAt: { not: null },
+                members: { some: { userId, leftAt: null } },
+              },
+            },
+          ],
+        },
+      ],
+    };
+    if (
+      after &&
+      !(await this.prisma.competition.findFirst({
+        where: { ...where, id: after },
+        select: { id: true },
+      }))
+    ) {
+      throw new NotFoundException('Página indisponível.');
+    }
     const rows = await this.prisma.competition.findMany({
-      where: {
-        status: { not: 'DRAFT' },
-        OR: [
-          { group: { members: { some: { userId, leftAt: null } } } },
-          { endsAt: { lte: now }, participants: { some: { userId } } },
-        ],
-      },
+      where,
+      take: limit,
+      ...(after && { cursor: { id: after }, skip: 1 }),
       select: basic,
       orderBy: [{ startsAt: 'desc' }, { id: 'desc' }],
     });
@@ -108,6 +137,7 @@ export class CompetitionsService {
           startsAt: start,
           endsAt: end,
           status: 'OPEN',
+          scoringVersion: 1,
           rules: { create: rules },
           stakes: { create: stakes ?? [] },
         },
@@ -141,6 +171,7 @@ export class CompetitionsService {
 
   checkIn(userId: string, id: string) {
     return this.access.transaction(async (tx) => {
+      await this.lockCompetition(tx, id);
       const competition = await tx.competition.findUnique({
         where: { id },
         include: {
@@ -185,95 +216,133 @@ export class CompetitionsService {
   }
 
   detail(userId: string, id: string) {
-    return this.access.transaction(async (tx) => {
-      const row = await tx.competition.findUnique({
-        where: { id },
-        select: {
-          ...basic,
-          finishedAt: true,
-          rules: {
-            select: { metric: true, pointsPerUnit: true, dailyCap: true },
-          },
-          stakes: {
-            select: { id: true, type: true, target: true, description: true },
-          },
-          participants: {
-            where: { withdrawnAt: null },
-            select: {
-              id: true,
-              user: { select: publicUser },
-              acceptedAt: true,
-              finalScore: true,
-              finalRank: true,
-              scores: {
-                where: { rule: { metric: 'CHECK_INS' } },
-                select: { occurredAt: true },
-              },
+    return this.access.transaction((tx) => this.readRanking(tx, userId, id));
+  }
+
+  finalize(userId: string, id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockCompetition(tx, id);
+      return this.readRanking(tx, userId, id, true);
+    });
+  }
+
+  private async lockCompetition(tx: Prisma.TransactionClient, id: string) {
+    await tx.$queryRaw`SELECT id FROM "Competition" WHERE id = ${id} FOR NO KEY UPDATE`;
+  }
+
+  private async readRanking(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    id: string,
+    finalize = false,
+  ) {
+    const row = await tx.competition.findUnique({
+      where: { id },
+      select: {
+        ...basic,
+        finishedAt: true,
+        scoringVersion: true,
+        rules: {
+          select: { metric: true, pointsPerUnit: true, dailyCap: true },
+        },
+        stakes: {
+          select: { id: true, type: true, target: true, description: true },
+        },
+        participants: {
+          where: { withdrawnAt: null },
+          select: {
+            id: true,
+            user: { select: publicUser },
+            acceptedAt: true,
+            finalScore: true,
+            finalRank: true,
+            scores: {
+              where: { rule: { metric: 'CHECK_INS' } },
+              select: { occurredAt: true },
             },
           },
         },
-      });
-      if (!row || row.status === 'DRAFT')
+      },
+    });
+    if (!row || row.status === 'DRAFT')
+      throw new NotFoundException('Competição indisponível.');
+    const now = new Date();
+    const status = phase(row, now);
+    const mine = row.participants.find((member) => member.user.id === userId);
+    if (row.endsAt <= now) {
+      if (
+        !mine &&
+        !(await tx.groupMember.findUnique({
+          where: {
+            groupId_userId: { groupId: row.group.id, userId },
+            leftAt: null,
+          },
+          select: { id: true },
+        }))
+      )
         throw new NotFoundException('Competição indisponível.');
-      const now = new Date();
-      const status = phase(row, now);
-      const mine = row.participants.find((member) => member.user.id === userId);
-      if (!(row.endsAt <= now && mine))
-        await this.access.member(tx, userId, row.group.id);
+    } else {
+      await this.access.member(tx, userId, row.group.id);
+    }
 
-      const { participants, finishedAt, ...competition } = row;
-      const frozen =
-        status === 'FINISHED' &&
-        finishedAt !== null &&
-        participants.every(
-          (member) => member.finalRank !== null && member.finalScore !== null,
-        );
-      const ranking = frozen
-        ? participants
-            .map((member) => ({
-              id: member.id,
-              user: member.user,
-              score: member.finalScore!,
-              rank: member.finalRank!,
-              breakdown: [],
-            }))
-            .sort(
-              (a, b) => a.rank - b.rank || a.user.id.localeCompare(b.user.id),
-            )
-        : await this.rank(tx, row, now);
+    const { participants, finishedAt, scoringVersion, ...competition } = row;
+    const frozen =
+      status === 'FINISHED' &&
+      finishedAt !== null &&
+      participants.every(
+        (member) => member.finalRank !== null && member.finalScore !== null,
+      );
+    const ranking = frozen
+      ? participants
+          .map((member) => ({
+            id: member.id,
+            user: member.user,
+            score: member.finalScore!,
+            rank: member.finalRank!,
+            breakdown: [],
+          }))
+          .sort((a, b) => a.rank - b.rank || a.user.id.localeCompare(b.user.id))
+      : await this.rank(tx, row, now);
 
-      if (status === 'FINISHED' && !frozen) {
-        for (const result of ranking) {
-          await tx.competitionParticipant.update({
-            where: { id: result.id },
-            data: { finalScore: result.score, finalRank: result.rank },
-          });
-        }
-        await tx.competition.update({
-          where: { id },
-          data: { status: 'FINISHED', finishedAt: now },
+    if (finalize && status !== 'FINISHED')
+      throw new ConflictException('A competição ainda não terminou.');
+    if (finalize && scoringVersion !== 1 && !frozen) {
+      throw new ConflictException('O resultado legado precisa de revisão.');
+    }
+    if (finalize && !frozen) {
+      for (const result of ranking) {
+        await tx.competitionParticipant.update({
+          where: { id: result.id },
+          data: { finalScore: result.score, finalRank: result.rank },
         });
       }
+      await tx.competition.update({
+        where: { id },
+        data: { status: 'FINISHED', finishedAt: row.endsAt },
+      });
+    }
 
-      return {
-        ...competition,
-        status,
-        participating: Boolean(mine),
-        checkedInToday:
-          mine?.scores.some(
-            (score) =>
-              score.occurredAt.toISOString().slice(0, 10) ===
-              now.toISOString().slice(0, 10),
-          ) ?? false,
-        ranking: ranking.map(({ user, score, rank, breakdown }) => ({
-          user,
-          score,
-          rank,
-          ...(user.id === userId && { breakdown }),
-        })),
-        ownUserId: userId,
-      };
-    });
+    return {
+      ...competition,
+      status,
+      participating: Boolean(mine),
+      provisionalLegacy:
+        scoringVersion === 0 && status === 'FINISHED' && !frozen,
+      canFinalize: scoringVersion === 1 && status === 'FINISHED' && !frozen,
+      checkedInToday:
+        mine?.scores.some(
+          (score) =>
+            score.occurredAt.toISOString().slice(0, 10) ===
+            now.toISOString().slice(0, 10),
+        ) ?? false,
+      ranking: ranking.map(({ user, score, rank, breakdown }) => ({
+        user,
+        score,
+        rank,
+        ...(user.id === userId && { breakdown }),
+      })),
+      ownUserId: userId,
+    };
   }
 
   private async rank(
@@ -281,6 +350,7 @@ export class CompetitionsService {
     row: {
       startsAt: Date;
       endsAt: Date;
+      scoringVersion: number;
       rules: {
         metric: CompetitionMetric;
         pointsPerUnit: number;
@@ -306,21 +376,22 @@ export class CompetitionsService {
     const owners = { in: identities };
     const metrics = new Set(row.rules.map((rule) => rule.metric));
     const active = metrics.has('ACTIVE_DAYS');
+    const historical = row.scoringVersion === 0;
     const needed = (metric: CompetitionMetric) => active || metrics.has(metric);
     const [tasks, habits, focus, goals, xp] = await Promise.all([
-      needed('TASKS')
+      historical && needed('TASKS')
         ? tx.task.findMany({
             where: { userId: owners, status: 'COMPLETED', completedAt: window },
             select: { userId: true, completedAt: true },
           })
         : [],
-      needed('HABITS')
+      historical && needed('HABITS')
         ? tx.habitLog.findMany({
             where: { habit: { userId: owners }, completedAt: window },
             select: { habit: { select: { userId: true } }, completedAt: true },
           })
         : [],
-      needed('FOCUS_MINUTES')
+      historical && needed('FOCUS_MINUTES')
         ? tx.focusSession.findMany({
             where: {
               userId: owners,
@@ -331,13 +402,13 @@ export class CompetitionsService {
             select: { userId: true, endedAt: true, elapsedSeconds: true },
           })
         : [],
-      needed('GOALS')
+      historical && needed('GOALS')
         ? tx.goal.findMany({
             where: { userId: owners, completedAt: window },
             select: { userId: true, completedAt: true },
           })
         : [],
-      metrics.has('XP')
+      historical && metrics.has('XP')
         ? tx.experienceLog.findMany({
             where: { userId: owners, points: { gt: 0 }, occurredAt: window },
             select: { userId: true, occurredAt: true, points: true },
@@ -395,6 +466,29 @@ export class CompetitionsService {
       );
     for (const goal of goals) activity(goal.userId, 'GOALS', goal.completedAt);
     for (const log of xp) add(log.userId, 'XP', log.occurredAt, log.points);
+    if (!historical) {
+      const participants = new Map(
+        row.participants.map((member) => [member.id, member.user.id]),
+      );
+      const contributions = await tx.competitionContribution.findMany({
+        where: {
+          participantId: { in: [...participants.keys()] },
+          active: true,
+        },
+      });
+      for (const contribution of contributions) {
+        const userId = participants.get(contribution.participantId)!;
+        if (contribution.metric === 'XP')
+          add(userId, 'XP', contribution.occurredAt, contribution.units);
+        else
+          activity(
+            userId,
+            contribution.metric,
+            contribution.occurredAt,
+            contribution.units,
+          );
+      }
+    }
     for (const member of row.participants)
       for (const score of member.scores)
         add(member.user.id, 'CHECK_INS', score.occurredAt, 1, true);

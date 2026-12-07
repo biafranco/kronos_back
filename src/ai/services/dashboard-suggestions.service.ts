@@ -233,7 +233,7 @@ export class DashboardSuggestionsService {
         }),
         db.event.findMany({
           where: { userId, endsAt: { gt: now } },
-          select: { id: true, title: true, startsAt: true, endsAt: true },
+          select: { id: true, title: true, startsAt: true, endsAt: true, revision: true },
         }),
         db.calendarEntry.findMany({
           where: { userId, endsAt: { gt: now } },
@@ -241,6 +241,7 @@ export class DashboardSuggestionsService {
             id: true,
             startsAt: true,
             endsAt: true,
+            revision: true,
             taskId: true,
             habitId: true,
             goalId: true,
@@ -295,7 +296,7 @@ export class DashboardSuggestionsService {
       )
         return undefined;
       const matchingLabels: string[] = [];
-      let originalPeriod: { startsAt: string; endsAt: string } | undefined;
+      let originalPeriod: { startsAt: string; endsAt: string; revision: number } | undefined;
       const task = action.taskId ? taskById.get(action.taskId) : undefined;
       if (action.taskId && !task) return undefined;
       if (task) matchingLabels.push(task.title);
@@ -405,6 +406,7 @@ export class DashboardSuggestionsService {
           originalPeriod = {
             startsAt: item.startsAt.toISOString(),
             endsAt: item.endsAt.toISOString(),
+            revision: item.revision,
           };
           const evidence = proposal.evidence;
           if (
@@ -420,6 +422,7 @@ export class DashboardSuggestionsService {
             Array.isArray(saved) ||
             typeof saved.startsAt !== 'string' ||
             typeof saved.endsAt !== 'string' ||
+            (saved.revision ?? 0) !== item.revision ||
             Date.parse(saved.startsAt) !== item.startsAt.getTime() ||
             Date.parse(saved.endsAt) !== item.endsAt.getTime()
           )

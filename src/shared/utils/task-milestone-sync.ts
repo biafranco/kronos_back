@@ -30,38 +30,32 @@ export async function syncTaskCompletion(
     ? task.completedAt ?? new Date()
     : null;
 
-  await tx.task.update({
-    where: {
-      id: taskId,
-      userId,
-      archivedAt: null,
-    },
-    data: {
-      status: completed ? 'COMPLETED' : 'PENDING',
-      completedAt,
-    },
-  });
+  const status = completed ? 'COMPLETED' : 'PENDING';
+  if (task.status !== status || task.completedAt?.getTime() !== completedAt?.getTime()) {
+    await tx.task.update({
+      where: { id: taskId, userId, archivedAt: null },
+      data: { status, completedAt },
+    });
+  }
 
   await tx.goalMilestone.updateMany({
     where: {
       taskId,
-      goal: {
-        userId,
-        archivedAt: null,
-      },
+      goal: { userId, archivedAt: null },
+      ...(completedAt
+        ? { OR: [{ completedAt: null }, { completedAt: { not: completedAt } }] }
+        : { completedAt: { not: null } }),
     },
-    data: {
-      completedAt,
-    },
+    data: { completedAt },
   });
 
-  if (completed) {
+  if (completedAt) {
     await awardExperience(tx, {
       userId,
       sourceKey: `task:${taskId}`,
       reason: 'TASK_COMPLETED',
       points: XP_REWARDS.TASK[task.priority],
-      occurredAt: completedAt!,
+      occurredAt: completedAt,
     });
 
     return;
