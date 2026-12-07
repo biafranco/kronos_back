@@ -34,6 +34,9 @@ jobs:
       WHATSAPP_ENABLED: "false"
       KEYCLOAK_ISSUER: http://localhost:8080/realms/ci
       KEYCLOAK_CLIENT_ID: kronos-api
+      AI_BASE_URL: http://127.0.0.1:4000/v1
+      AI_API_KEY: ci-test-key
+      AI_MODEL: auto
     steps:
       - uses: actions/checkout@v4
         with:
